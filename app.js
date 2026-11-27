@@ -631,7 +631,7 @@ function renderDaftarTokoh(buku) {
       <div class="tokoh-body">
         <div class="alias-list"></div>
         <form class="alias-add-form">
-          <input type="text" placeholder="Tambah alias (misal: Kak ${escapeHTML(tokoh.nama)})..." autocomplete="off" required>
+          <input type="text" placeholder="Masukkan alias tokoh..." autocomplete="off" required>
           <button type="submit" class="btn-add-alias">+ Alias</button>
         </form>
       </div>
