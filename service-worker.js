@@ -1,4 +1,4 @@
-const CACHE_NAME = 'writerapp-cache-v7';
+const CACHE_NAME = 'writerapp-cache-v8';
 
 const ASSETS_TO_CACHE = [
   './',

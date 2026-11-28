@@ -208,6 +208,19 @@ function tampilkanToastRak(pesan) {
 }
 
 // ================= BACKUP & RESTORE JSON =================
+function unduhFileTeks(namaFile, mimeType, isiTeks) {
+  if (window.AndroidNative && typeof window.AndroidNative.saveTextFile === 'function') {
+    window.AndroidNative.saveTextFile(namaFile, mimeType, isiTeks);
+    return;
+  }
+  const blob = new Blob([isiTeks], { type: mimeType });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = namaFile;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
 function exportBackupJSON() {
   if (daftarBuku.length === 0) {
     tampilkanToastRak('Rak buku masih kosong, belum ada data untuk di-backup.');
@@ -221,17 +234,13 @@ function exportBackupJSON() {
     exportedAt: new Date().toISOString(),
     totalBuku: daftarBuku.length,
     books: daftarBuku
-  };
+  }
 
+  const namaFile = `WriterApp_Backup_${tanggal}.json`;
   const jsonStr = JSON.stringify(payload, null, 2);
-  const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `WriterApp_Backup_${tanggal}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  unduhFileTeks(namaFile, 'application/json', jsonStr);
 
-  tampilkanToastRak(`Backup ${daftarBuku.length} buku berhasil diunduh (.json).`);
+  tampilkanToastRak(`Backup ${daftarBuku.length} buku berhasil diekspor (${namaFile}).`);
 }
 
 function prosesFileImportJSON(file) {
