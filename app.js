@@ -13,6 +13,7 @@ const $ = (id) => document.getElementById(id);
 
 let dbInstance = null;
 let menggunakanFallbackStorage = false;
+let sedangTerimaDariCloud = false;
 let daftarBuku = [];
 let warnaSampul = '#1e3a5f';
 let coverBase64 = '';
@@ -46,6 +47,7 @@ function normalisasiBuku(b, idx = 0) {
     blurb: b.blurb || '',
     urutan: typeof b.urutan === 'number' ? b.urutan : idx,
     dibuatPada: b.dibuatPada || new Date().toISOString(),
+    updatedAt: typeof b.updatedAt === 'number' ? b.updatedAt : Date.now(),
     tokoh: Array.isArray(b.tokoh)
       ? b.tokoh.map((t, tIdx) => ({
           id: String(t.id || `${Date.now()}_${tIdx}`),
@@ -116,8 +118,15 @@ function bacaSemuaDariIDB(db) {
 function simpan() {
   daftarBuku.forEach((b, idx) => {
     b.urutan = idx;
+    if (!sedangTerimaDariCloud) {
+      b.updatedAt = Date.now();
+    }
   });
   perbaruiStatusStorage();
+
+  if (!sedangTerimaDariCloud && window.CloudSync) {
+    window.CloudSync.schedulePushAll(daftarBuku);
+  }
 
   if (dbInstance && !menggunakanFallbackStorage) {
     return new Promise((resolve) => {
@@ -165,7 +174,6 @@ async function inisialisasiAplikasi() {
     dbInstance = await bukaIndexedDB();
     let booksIDB = await bacaSemuaDariIDB(dbInstance);
 
-    // Migrasi otomatis data lama dari localStorage ke IndexedDB jika ada
     const rawLegacy = localStorage.getItem(LEGACY_STORAGE_KEY);
     if (booksIDB.length === 0 && rawLegacy) {
       try {
@@ -207,7 +215,7 @@ function tampilkanToastRak(pesan) {
   setTimeout(() => el.classList.add('hidden'), 3500);
 }
 
-// ================= BACKUP & RESTORE JSON =================
+// ================= BACKUP, UNDUH & RESTORE JSON =================
 function unduhFileTeks(namaFile, mimeType, isiTeks) {
   if (window.AndroidNative && typeof window.AndroidNative.saveTextFile === 'function') {
     window.AndroidNative.saveTextFile(namaFile, mimeType, isiTeks);
@@ -234,7 +242,7 @@ function exportBackupJSON() {
     exportedAt: new Date().toISOString(),
     totalBuku: daftarBuku.length,
     books: daftarBuku
-  }
+  };
 
   const namaFile = `WriterApp_Backup_${tanggal}.json`;
   const jsonStr = JSON.stringify(payload, null, 2);
@@ -283,7 +291,6 @@ async function terapkanImportBackup(mode) {
   if (mode === 'replace') {
     daftarBuku = pendingImportBooks.map((b, i) => normalisasiBuku(b, i));
   } else {
-    // Mode Merge: Perbarui ID yang cocok, tambahkan buku baru di urutan atas
     const mapSaatIni = new Map(daftarBuku.map((b) => [b.id, b]));
     const bukuBaru = [];
 
@@ -708,7 +715,7 @@ function renderDaftarIstilah(buku) {
   grid.innerHTML = '';
 
   if (buku.istilah.length === 0) {
-    grid.innerHTML = `<div class="tokoh-empty-msg">Belum ada istilah/efek bunyi. Contoh: <strong>Aarrkkhh</strong> (Teriakan), <strong>Duuaarrr</strong> (Ledakan), <strong>Tuiiingg</strong> (Benda jatuh).</div>`;
+    grid.innerHTML = `<div class="tokoh-empty-msg">Belum ada istilah atau efek bunyi yang ditambahkan.</div>`;
     return;
   }
 
@@ -925,7 +932,6 @@ function sisipPemicuIstilah() {
   periksaAutocomplete(el, outIdx, pIdx);
 }
 
-// Jaga seleksi teks tidak lepas saat tombol toolbar diklik/disentuh di Android
 ['btn-format-italic', 'btn-sisip-istilah'].forEach((btnId) => {
   $(btnId)?.addEventListener('mousedown', (e) => e.preventDefault());
 });
@@ -952,7 +958,7 @@ function renderDaftarOutline() {
       <div class="outline-header">
         <div class="outline-header-left">
           <span class="outline-num">#${outIdx + 1}</span>
-          <input type="text" class="outline-title-input" value="${escapeHTML(outline.judul)}" placeholder="Judul poin outline...">
+          <input type="text" class="outline-title-input" value="${escapeHTML(outline.judul)}" placeholder="Masukkan judul poin outline...">
         </div>
         <div class="outline-header-right">
           <span class="outline-word-badge" id="out-words-${outIdx}">${kataOutline} kata</span>
@@ -1176,7 +1182,6 @@ function periksaAutocomplete(editorEl, outIdx, pIdx) {
   const pos = getCaretOffset(editorEl);
   const teksSebelum = teks.slice(0, pos);
 
-  // Mode 1: Pemicu "/" untuk Istilah & Efek Bunyi
   const matchIstilah = teksSebelum.match(/(?:^|\s)(\/[a-zA-Z0-9_-]*)$/);
   if (matchIstilah) {
     const daftarIstilah = buku.istilah || [];
@@ -1207,7 +1212,6 @@ function periksaAutocomplete(editorEl, outIdx, pIdx) {
     return;
   }
 
-  // Mode 2: Huruf awal untuk Tokoh & Alias
   const entitas = dapatkanEntitasTokoh(buku);
   if (!entitas.length) return tutupAutocomplete();
 
@@ -1458,6 +1462,7 @@ document.addEventListener('click', (e) => {
       konfirmasiHapus = true;
       t.textContent = 'Yakin Hapus?';
     } else {
+      window.CloudSync?.deleteBook(idBukuAktif);
       daftarBuku = daftarBuku.filter((b) => b.id !== idBukuAktif);
       simpan();
       renderRakBuku();
@@ -1525,11 +1530,7 @@ document.addEventListener('click', (e) => {
   if (t.closest('#btn-unduh-txt') && babAktif()) {
     const bab = babAktif();
     const isi = `${bab.judul}\n\n${stripItalicTags(bab.teksFinal)}`;
-    const blob = new Blob([isi], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${bab.judul.replace(/[^a-z0-9]/gi, '_')}.txt`;
-    a.click();
+    unduhFileTeks(`${bab.judul.replace(/[^a-z0-9]/gi, '_')}.txt`, 'text/plain;charset=utf-8', isi);
   }
 
   if (t.closest('#btn-unduh-word') && babAktif()) {
@@ -1547,11 +1548,7 @@ document.addEventListener('click', (e) => {
         ${paragrafHTML}
       </body></html>
     `;
-    const blob = new Blob(['\ufeff', docHTML], { type: 'application/msword' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${bab.judul.replace(/[^a-z0-9]/gi, '_')}.doc`;
-    a.click();
+    unduhFileTeks(`${bab.judul.replace(/[^a-z0-9]/gi, '_')}.doc`, 'application/msword', '\ufeff' + docHTML);
   }
 });
 
@@ -1748,6 +1745,83 @@ $('form-tambah-outline')?.addEventListener('submit', (e) => {
   simpan();
   perbaruiProgresBab();
   renderDaftarOutline();
+});
+
+// ================= JEMBATAN SINKRONISASI CLOUD <-> LOKAL =================
+window.WriterSyncBridge = {
+  getBooks: () => daftarBuku,
+  applyCloudBooks: async (cloudBooks) => {
+    sedangTerimaDariCloud = true;
+    try {
+      const mapLokal = new Map(daftarBuku.map((b) => [b.id, b]));
+      cloudBooks.forEach((cb) => {
+        const norm = normalisasiBuku(cb);
+        const lokal = mapLokal.get(norm.id);
+        if (!lokal || (norm.updatedAt || 0) >= (lokal.updatedAt || 0)) {
+          mapLokal.set(norm.id, norm);
+        }
+      });
+      daftarBuku = Array.from(mapLokal.values()).sort((a, b) => a.urutan - b.urutan);
+      await simpan();
+
+      if (!$('view-rak').classList.contains('hidden')) {
+        renderRakBuku();
+      } else if (!$('view-bab-list').classList.contains('hidden')) {
+        bukaHalamanDaftarBab();
+      }
+    } finally {
+      sedangTerimaDariCloud = false;
+    }
+  }
+};
+
+// Event Modal Akun Cloud
+$('btn-akun-sync')?.addEventListener('click', () => {
+  $('error-cloud')?.classList.add('hidden');
+  $('modal-akun-cloud')?.classList.remove('hidden');
+});
+$('btn-tutup-akun')?.addEventListener('click', () => $('modal-akun-cloud')?.classList.add('hidden'));
+
+$('form-login-cloud')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!window.CloudSync) return;
+  try {
+    $('error-cloud').classList.add('hidden');
+    await window.CloudSync.login($('input-email-cloud').value.trim(), $('input-pass-cloud').value);
+    $('modal-akun-cloud').classList.add('hidden');
+    tampilkanToastRak('Berhasil masuk & terhubung ke Firebase!');
+  } catch (err) {
+    $('error-cloud').textContent = `Gagal masuk: ${err.message}`;
+    $('error-cloud').classList.remove('hidden');
+  }
+});
+
+$('btn-daftar-cloud')?.addEventListener('click', async () => {
+  if (!window.CloudSync) return;
+  try {
+    $('error-cloud').classList.add('hidden');
+    await window.CloudSync.register($('input-email-cloud').value.trim(), $('input-pass-cloud').value);
+    $('modal-akun-cloud').classList.add('hidden');
+    tampilkanToastRak('Akun berhasil dibuat & data mulai disinkronkan!');
+  } catch (err) {
+    $('error-cloud').textContent = `Gagal mendaftar: ${err.message}`;
+    $('error-cloud').classList.remove('hidden');
+  }
+});
+
+$('btn-sync-paksa')?.addEventListener('click', async () => {
+  if (window.CloudSync) {
+    await window.CloudSync.forceSync();
+    tampilkanToastRak('Sinkronisasi manual selesai.');
+  }
+});
+
+$('btn-logout-cloud')?.addEventListener('click', async () => {
+  if (window.CloudSync) {
+    await window.CloudSync.logout();
+    $('modal-akun-cloud').classList.add('hidden');
+    tampilkanToastRak('Keluar dari akun cloud.');
+  }
 });
 
 inisialisasiAplikasi();
