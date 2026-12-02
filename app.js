@@ -9,6 +9,8 @@ const PALET_TOKOH = [
   '#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', '#8b5cf6', '#a855f7', '#d946ef', '#ec4899'
 ];
 
+const DRAG_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="13" y2="6"/><line x1="3" y1="10" x2="13" y2="10"/></svg>`;
+
 const $ = (id) => document.getElementById(id);
 
 let dbInstance = null;
@@ -19,14 +21,17 @@ let warnaSampul = '#1e3a5f';
 let coverBase64 = '';
 let idBukuAktif = null;
 let idBabAktif = null;
+let tabWorkspaceAktif = 'tokoh';
 let modeEditBuku = false;
 let modeEditBab = false;
-let konfirmasiHapus = false;
 let warnaTokoh = '#ef4444';
 let expandedTokohId = null;
 
-// State Backup & Autocomplete
+// State Backup, Undo & Autocomplete
 let pendingImportBooks = [];
+let undoSnapshot = null;
+let undoTimer = null;
+let alurSaveTimer = null;
 let acMatches = [];
 let acIndex = 0;
 let acTargetInfo = null;
@@ -45,6 +50,7 @@ function normalisasiBuku(b, idx = 0) {
     warna: b.warna || '#1e3a5f',
     cover: b.cover || '',
     blurb: b.blurb || '',
+    catatanAlur: String(b.catatanAlur || ''),
     urutan: typeof b.urutan === 'number' ? b.urutan : idx,
     dibuatPada: b.dibuatPada || new Date().toISOString(),
     updatedAt: typeof b.updatedAt === 'number' ? b.updatedAt : Date.now(),
@@ -69,6 +75,7 @@ function normalisasiBuku(b, idx = 0) {
           judul: String(bab.judul || `Bab ${bIdx + 1}`),
           targetKata: parseInt(bab.targetKata, 10) || 1000,
           status: bab.status || 'Draft',
+          mode: bab.mode === 'normal' ? 'normal' : 'advance',
           outlines: Array.isArray(bab.outlines)
             ? bab.outlines.map((out, oIdx) => ({
                 id: String(out.id || `${Date.now()}_${oIdx}`),
@@ -164,9 +171,7 @@ function perbaruiStatusStorage() {
       ? `${(bytes / 1024).toFixed(1)} KB`
       : `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 
-  el.textContent = menggunakanFallbackStorage
-    ? `Penyimpanan Lokal (${ukuran})`
-    : `IndexedDB Aktif (${ukuran})`;
+  el.textContent = menggunakanFallbackStorage ? `Lokal (${ukuran})` : `IndexedDB (${ukuran})`;
 }
 
 async function inisialisasiAplikasi() {
@@ -183,7 +188,6 @@ async function inisialisasiAplikasi() {
           await simpan();
           localStorage.removeItem(LEGACY_STORAGE_KEY);
           localStorage.setItem(MIGRATION_FLAG_KEY, 'true');
-          tampilkanToastRak(`${daftarBuku.length} buku berhasil dimigrasikan otomatis ke IndexedDB!`);
         } else {
           daftarBuku = [];
         }
@@ -215,6 +219,24 @@ function tampilkanToastRak(pesan) {
   setTimeout(() => el.classList.add('hidden'), 3500);
 }
 
+function tampilkanToastWorkspace(pesan, denganUndo = false) {
+  const el = $('notifikasi-workspace');
+  if (!el) return;
+  clearTimeout(undoTimer);
+
+  if (denganUndo && undoSnapshot) {
+    el.innerHTML = `<span>${escapeHTML(pesan)}</span><button type="button" id="btn-undo-aksi" class="btn-undo-toast">Urungkan</button>`;
+  } else {
+    el.textContent = pesan;
+  }
+
+  el.classList.remove('hidden');
+  undoTimer = setTimeout(() => {
+    el.classList.add('hidden');
+    undoSnapshot = null;
+  }, 4200);
+}
+
 // ================= BACKUP, UNDUH & RESTORE JSON =================
 function unduhFileTeks(namaFile, mimeType, isiTeks) {
   if (window.AndroidNative && typeof window.AndroidNative.saveTextFile === 'function') {
@@ -231,24 +253,22 @@ function unduhFileTeks(namaFile, mimeType, isiTeks) {
 
 function exportBackupJSON() {
   if (daftarBuku.length === 0) {
-    tampilkanToastRak('Rak buku masih kosong, belum ada data untuk di-backup.');
+    tampilkanToastRak('Rak buku masih kosong, belum ada data untuk diekspor.');
     return;
   }
 
   const tanggal = new Date().toISOString().slice(0, 10);
   const payload = {
     app: 'WriterApp',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     totalBuku: daftarBuku.length,
     books: daftarBuku
   };
 
   const namaFile = `WriterApp_Backup_${tanggal}.json`;
-  const jsonStr = JSON.stringify(payload, null, 2);
-  unduhFileTeks(namaFile, 'application/json', jsonStr);
-
-  tampilkanToastRak(`Backup ${daftarBuku.length} buku berhasil diekspor (${namaFile}).`);
+  unduhFileTeks(namaFile, 'application/json', JSON.stringify(payload, null, 2));
+  tampilkanToastRak(`Berhasil mengekspor ${daftarBuku.length} buku (${namaFile}).`);
 }
 
 function prosesFileImportJSON(file) {
@@ -265,7 +285,6 @@ function prosesFileImportJSON(file) {
       }
 
       pendingImportBooks = rawBooks.map((b, i) => normalisasiBuku(b, i));
-
       const totalBab = pendingImportBooks.reduce((acc, b) => acc + b.bab.length, 0);
       const totalTokoh = pendingImportBooks.reduce((acc, b) => acc + b.tokoh.length, 0);
       const tglExport = data?.exportedAt
@@ -293,7 +312,6 @@ async function terapkanImportBackup(mode) {
   } else {
     const mapSaatIni = new Map(daftarBuku.map((b) => [b.id, b]));
     const bukuBaru = [];
-
     pendingImportBooks.forEach((b) => {
       if (mapSaatIni.has(b.id)) {
         mapSaatIni.set(b.id, b);
@@ -301,7 +319,6 @@ async function terapkanImportBackup(mode) {
         bukuBaru.push(b);
       }
     });
-
     daftarBuku = [...bukuBaru, ...Array.from(mapSaatIni.values())];
   }
 
@@ -349,10 +366,11 @@ function hitungKataBab(bab) {
 }
 
 function tampilkanView(viewId) {
-  ['view-rak', 'view-bab-list', 'view-editor-bab', 'view-preview-bab', 'view-final-bab'].forEach((id) => {
+  ['view-rak', 'view-workspace'].forEach((id) => {
     $(id).classList.toggle('hidden', id !== viewId);
   });
   tutupAutocomplete();
+  $('dropdown-opsi-buku')?.classList.add('hidden');
 }
 
 function serializeEditor(el) {
@@ -563,7 +581,7 @@ function setCaretOffset(el, offset) {
   sel.addRange(range);
 }
 
-// ================= VIEW 1: RAK BUKU & DETAIL (TOKOH + ISTILAH) =================
+// ================= VIEW 1: RAK BUKU (GRID 3 KOLOM) =================
 function renderRakBuku() {
   $('jumlah-buku').textContent = `${daftarBuku.length} Buku`;
   const rak = $('rak-buku');
@@ -584,15 +602,69 @@ function renderRakBuku() {
       </div>
       <div class="card-body">
         <div class="card-title">${escapeHTML(buku.judul)}</div>
-        <div class="card-meta">${buku.tokoh.length} Tokoh &bull; ${buku.istilah.length} Istilah &bull; ${buku.bab.length} Bab</div>
+        <div class="card-meta">${buku.bab.length} Bab &bull; ${buku.tokoh.length} Tokoh</div>
         <div class="card-blurb">${buku.blurb ? escapeHTML(buku.blurb) : 'Belum ada sinopsis.'}</div>
       </div>
     `;
-    card.addEventListener('click', () => bukaDetailBuku(buku.id));
+    card.addEventListener('click', () => bukaWorkspaceBuku(buku.id));
     rak.appendChild(card);
   });
 }
 
+// ================= VIEW 2: WORKSPACE BUKU & SISTEM 5 TAB =================
+function bukaWorkspaceBuku(id, tabAwal = 'tokoh') {
+  const buku = daftarBuku.find((b) => b.id === id);
+  if (!buku) return;
+
+  idBukuAktif = id;
+  idBabAktif = buku.bab.length > 0 ? buku.bab[0].id : null;
+  expandedTokohId = null;
+  setErrorTokoh('');
+  setErrorIstilah('');
+
+  $('ws-judul-buku').textContent = buku.judul;
+  const statusEl = $('ws-status-buku');
+  statusEl.textContent = buku.status;
+  statusEl.className = `status-badge ${buku.status === 'On-Going' ? 'status-ongoing' : buku.status === 'Tamat' ? 'status-tamat' : ''}`;
+
+  warnaTokoh = warnaTersedia(buku.tokoh);
+  $('input-warna-tokoh-custom').value = warnaTokoh;
+
+  // Muat Catatan Alur
+  $('catatan-alur-editor').innerHTML = buku.catatanAlur || '';
+
+  renderPaletTokoh(buku);
+  renderDaftarTokoh(buku);
+  renderDaftarIstilah(buku);
+  renderDaftarBabWorkspace();
+  tampilkanView('view-workspace');
+  aktifkanTabWorkspace(tabAwal);
+}
+
+function aktifkanTabWorkspace(namaTab) {
+  tabWorkspaceAktif = namaTab;
+  tutupAutocomplete();
+
+  document.querySelectorAll('.ws-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === namaTab);
+  });
+
+  ['tokoh', 'istilah', 'alur', 'bab', 'pratinjau'].forEach((t) => {
+    $(`tab-panel-${t}`).classList.toggle('hidden', t !== namaTab);
+  });
+
+  if (namaTab === 'bab') {
+    if (idBabAktif && babAktif()) {
+      bukaEditorBabWorkspace(idBabAktif);
+    } else {
+      tampilkanDaftarBabSubview();
+    }
+  } else if (namaTab === 'pratinjau') {
+    bukaTabPratinjauBab();
+  }
+}
+
+// ================= TAB 1 & TAB 2: TOKOH & ISTILAH =================
 function renderPaletTokoh(buku) {
   const grid = $('palet-warna-tokoh');
   grid.innerHTML = '';
@@ -640,8 +712,8 @@ function renderDaftarTokoh(buku) {
         </div>
         <div class="tokoh-header-right">
           <span class="alias-count-badge">${tokoh.alias.length} Alias</span>
-          <span class="tokoh-chevron">&#9662;</span>
-          <button type="button" class="btn-delete-tokoh" title="Hapus tokoh">&times;</button>
+          <span>&#9662;</span>
+          <button type="button" class="btn-delete-dark-red btn-del-tokoh" title="Hapus tokoh">&times;</button>
         </div>
       </div>
       <div class="tokoh-body">
@@ -654,16 +726,15 @@ function renderDaftarTokoh(buku) {
     `;
 
     item.querySelector('.tokoh-header').addEventListener('click', (e) => {
-      if (e.target.classList.contains('btn-delete-tokoh')) return;
+      if (e.target.closest('.btn-del-tokoh')) return;
       expandedTokohId = expandedTokohId === tokoh.id ? null : tokoh.id;
       renderDaftarTokoh(buku);
     });
 
-    item.querySelector('.btn-delete-tokoh').addEventListener('click', () => {
+    item.querySelector('.btn-del-tokoh').addEventListener('click', () => {
       buku.tokoh = buku.tokoh.filter((t) => t.id !== tokoh.id);
       if (expandedTokohId === tokoh.id) expandedTokohId = null;
       simpan();
-      renderRakBuku();
       warnaTokoh = warnaTersedia(buku.tokoh);
       $('input-warna-tokoh-custom').value = warnaTokoh;
       renderPaletTokoh(buku);
@@ -730,159 +801,101 @@ function renderDaftarIstilah(buku) {
     chip.querySelector('button').addEventListener('click', () => {
       buku.istilah.splice(idx, 1);
       simpan();
-      renderRakBuku();
       renderDaftarIstilah(buku);
     });
     grid.appendChild(chip);
   });
 }
 
-function bukaFormBuku(editMode = false) {
-  modeEditBuku = editMode;
-  $('form-buku-baru').reset();
+// ================= TAB 3: CATATAN ALUR (NESTED LIST EDITOR) =================
+const alurEditor = $('catatan-alur-editor');
 
-  if (editMode && bukuAktif()) {
-    const buku = bukuAktif();
-    $('modal-buku-judul').textContent = 'Edit Informasi Buku';
-    $('btn-submit-buku').textContent = 'Simpan Perubahan';
-    $('input-judul').value = buku.judul;
-    $('input-status').value = buku.status;
-    $('input-target').value = buku.targetKata;
-    $('input-blurb').value = buku.blurb || '';
-
-    warnaSampul = buku.warna || '#1e3a5f';
-    document.querySelectorAll('.warna-opsi').forEach((b) => {
-      b.classList.toggle('active', b.dataset.color === warnaSampul);
-    });
-
-    coverBase64 = buku.cover || '';
-    if (coverBase64) {
-      $('preview-cover-img').src = coverBase64;
-      $('preview-cover-box').classList.remove('hidden');
-    } else {
-      $('preview-cover-box').classList.add('hidden');
-    }
-  } else {
-    $('modal-buku-judul').textContent = 'Buat Buku Baru';
-    $('btn-submit-buku').textContent = 'Simpan Buku';
-    coverBase64 = '';
-    $('preview-cover-box').classList.add('hidden');
-    warnaSampul = '#1e3a5f';
-    document.querySelectorAll('.warna-opsi').forEach((b, i) => b.classList.toggle('active', i === 0));
-  }
-
-  $('modal-buat-buku').classList.remove('hidden');
-  $('input-judul').focus();
-}
-
-function bukaDetailBuku(id) {
-  const buku = daftarBuku.find((b) => b.id === id);
+alurEditor?.addEventListener('input', () => {
+  const buku = bukuAktif();
   if (!buku) return;
+  $('status-simpan-alur').textContent = 'Menyimpan...';
+  clearTimeout(alurSaveTimer);
+  alurSaveTimer = setTimeout(() => {
+    buku.catatanAlur = alurEditor.innerHTML;
+    simpan();
+    $('status-simpan-alur').textContent = 'Tersimpan';
+  }, 400);
+});
 
-  idBukuAktif = id;
-  konfirmasiHapus = false;
-  expandedTokohId = null;
-  $('btn-hapus-buku').textContent = 'Hapus Buku';
-  setErrorTokoh('');
-  setErrorIstilah('');
+alurEditor?.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    document.execCommand(e.shiftKey ? 'outdent' : 'indent', false, null);
+  }
+});
 
-  $('detail-judul').textContent = buku.judul;
-  $('detail-status').textContent = buku.status;
-  $('detail-target').textContent = `Target: ${Number(buku.targetKata).toLocaleString('id-ID')} kata / bab`;
-  $('detail-blurb').textContent = buku.blurb || 'Belum ada sinopsis.';
+document.querySelectorAll('[data-alur-cmd]').forEach((btn) => {
+  btn.addEventListener('mousedown', (e) => e.preventDefault());
+  btn.addEventListener('click', () => {
+    if (!alurEditor) return;
+    alurEditor.focus();
+    document.execCommand(btn.dataset.alurCmd, false, null);
+    const buku = bukuAktif();
+    if (buku) {
+      buku.catatanAlur = alurEditor.innerHTML;
+      simpan();
+      $('status-simpan-alur').textContent = 'Tersimpan';
+    }
+  });
+});
 
-  const coverEl = $('detail-cover-wrap');
-  coverEl.style.backgroundImage = buku.cover ? `url('${buku.cover}')` : 'none';
-  coverEl.style.backgroundColor = buku.cover ? 'transparent' : buku.warna;
-  coverEl.textContent = buku.cover ? '' : buku.judul;
-
-  warnaTokoh = warnaTersedia(buku.tokoh);
-  $('input-warna-tokoh-custom').value = warnaTokoh;
-  renderPaletTokoh(buku);
-  renderDaftarTokoh(buku);
-  renderDaftarIstilah(buku);
-  $('modal-detail-buku').classList.remove('hidden');
+// ================= TAB 4: BAB (DAFTAR BAB, MODE NORMAL/ADVANCE, DRAG & DELETE) =================
+function tampilkanDaftarBabSubview() {
+  $('bab-list-subview').classList.remove('hidden');
+  $('bab-editor-subview').classList.add('hidden');
+  renderDaftarBabWorkspace();
 }
 
-// ================= VIEW 2: DAFTAR BAB =================
-function bukaHalamanDaftarBab() {
+function renderDaftarBabWorkspace() {
   const buku = bukuAktif();
   if (!buku) return;
 
-  $('modal-detail-buku').classList.add('hidden');
-  $('bab-view-judul-buku').textContent = buku.judul;
   $('bab-total-info').textContent = `${buku.bab.length} Bab Tersimpan`;
-  $('bab-tokoh-info').textContent = `${buku.tokoh.length} Tokoh • ${buku.istilah.length} Istilah`;
-
   const list = $('daftar-bab');
   list.innerHTML = '';
   $('bab-empty-state').classList.toggle('hidden', buku.bab.length > 0);
 
   buku.bab.forEach((bab, idx) => {
-    const totalKata = bab.status === 'Selesai' ? hitungKata(bab.teksFinal) : hitungKataBab(bab);
+    const totalKata = hitungKataBab(bab);
     const statusCls = bab.status === 'Selesai' ? 'status-tamat' : 'status-ongoing';
+    const modeLabel = bab.mode === 'normal' ? 'Normal' : `${bab.outlines.length} Outline`;
 
     const card = document.createElement('div');
     card.className = 'bab-card';
     card.innerHTML = `
       <div class="bab-card-info">
         <div class="bab-card-title">${escapeHTML(bab.judul)}</div>
-        <div class="bab-card-meta">${bab.outlines.length} Outline &bull; ${totalKata.toLocaleString('id-ID')} / ${Number(bab.targetKata).toLocaleString('id-ID')} Kata</div>
+        <div class="bab-card-meta">${modeLabel} &bull; ${totalKata.toLocaleString('id-ID')} / ${Number(bab.targetKata).toLocaleString('id-ID')} Kata</div>
       </div>
       <div class="bab-card-right">
         <span class="status-badge ${statusCls}">${bab.status}</span>
-        <button type="button" class="btn-delete-tokoh" title="Hapus bab">&times;</button>
+        <button type="button" class="btn-delete-dark-red btn-del-bab" title="Hapus bab">&times;</button>
       </div>
     `;
 
     card.addEventListener('click', (e) => {
-      if (e.target.classList.contains('btn-delete-tokoh')) return;
-      idBabAktif = bab.id;
-      if (bab.status === 'Selesai') {
-        bukaHasilFinalBab();
-      } else {
-        bukaEditorOutlineBab();
-      }
+      if (e.target.closest('.btn-del-bab')) return;
+      bukaEditorBabWorkspace(bab.id);
     });
 
-    card.querySelector('.btn-delete-tokoh').addEventListener('click', () => {
-      if (confirm(`Hapus "${bab.judul}"?`)) {
-        buku.bab.splice(idx, 1);
-        simpan();
-        renderRakBuku();
-        bukaHalamanDaftarBab();
-      }
+    card.querySelector('.btn-del-bab').addEventListener('click', () => {
+      undoSnapshot = JSON.parse(JSON.stringify(buku.bab));
+      buku.bab.splice(idx, 1);
+      if (idBabAktif === bab.id) idBabAktif = buku.bab[0]?.id || null;
+      simpan();
+      renderDaftarBabWorkspace();
+      tampilkanToastWorkspace(`Bab "${bab.judul}" dihapus.`, true);
     });
 
     list.appendChild(card);
   });
-
-  tampilkanView('view-bab-list');
 }
 
-function bukaFormBab(editMode = false) {
-  const buku = bukuAktif();
-  if (!buku) return;
-  modeEditBab = editMode;
-
-  if (editMode && babAktif()) {
-    const bab = babAktif();
-    $('modal-bab-judul').textContent = 'Edit Judul & Target Bab';
-    $('btn-submit-bab').textContent = 'Simpan Perubahan';
-    $('input-judul-bab').value = bab.judul;
-    $('input-target-bab').value = bab.targetKata;
-  } else {
-    $('modal-bab-judul').textContent = 'Buat Bab Baru';
-    $('btn-submit-bab').textContent = 'Mulai Susun Outline →';
-    $('input-judul-bab').value = `Bab ${buku.bab.length + 1}`;
-    $('input-target-bab').value = buku.targetKata || 1000;
-  }
-
-  $('modal-bab-form').classList.remove('hidden');
-  $('input-judul-bab').focus();
-}
-
-// ================= VIEW 3: EDITOR OUTLINE, ITALIC & AUTOCOMPLETE =================
 function perbaruiProgresBab() {
   const bab = babAktif();
   if (!bab) return;
@@ -896,17 +909,389 @@ function perbaruiProgresBab() {
   pill.classList.toggle('tercapai', tercapai);
 
   $('btn-terapkan-bab').disabled = !tercapai;
-  $('btn-terapkan-dari-preview').disabled = !tercapai;
 }
 
-function bukaEditorOutlineBab() {
+function bukaEditorBabWorkspace(babId) {
+  const buku = bukuAktif();
+  if (!buku) return;
+  const bab = buku.bab.find((b) => b.id === babId);
+  if (!bab) return tampilkanDaftarBabSubview();
+
+  idBabAktif = bab.id;
+  $('bab-list-subview').classList.add('hidden');
+  $('bab-editor-subview').classList.remove('hidden');
+  $('editor-judul-bab').textContent = bab.judul;
+
+  perbaruiProgresBab();
+  terapkanTampilanModeBab();
+}
+
+function terapkanTampilanModeBab() {
   const bab = babAktif();
   if (!bab) return;
 
-  $('editor-judul-bab').textContent = bab.judul;
-  perbaruiProgresBab();
-  renderDaftarOutline();
-  tampilkanView('view-editor-bab');
+  const isNormal = bab.mode === 'normal';
+  $('btn-mode-normal').classList.toggle('active', isNormal);
+  $('btn-mode-advance').classList.toggle('active', !isNormal);
+  $('area-mode-normal').classList.toggle('hidden', !isNormal);
+  $('area-mode-advance').classList.toggle('hidden', isNormal);
+
+  if (isNormal) {
+    // Pastikan minimal ada 1 wadah paragraf jika bab masih kosong
+    if (!bab.outlines.length) {
+      bab.outlines.push({
+        id: Date.now().toString(),
+        judul: 'Isi Cerita',
+        expanded: true,
+        paragraf: ['']
+      });
+      simpan();
+    }
+    renderEditorModeNormal();
+  } else {
+    renderDaftarOutline();
+  }
+}
+
+function ubahModeBab(modeBaru) {
+  const bab = babAktif();
+  if (!bab || bab.mode === modeBaru) return;
+
+  if (modeBaru === 'normal') {
+    // Gabungkan semua paragraf dari seluruh outline secara berurutan ke 1 daftar kontinu
+    const gabungan = [];
+    bab.outlines.forEach((out) => {
+      (out.paragraf || []).forEach((p) => gabungan.push(p));
+    });
+    bab.outlines = [
+      {
+        id: bab.outlines[0]?.id || Date.now().toString(),
+        judul: bab.outlines[0]?.judul || 'Bagian 1',
+        expanded: true,
+        paragraf: gabungan.length ? gabungan : ['']
+      }
+    ];
+  } else {
+    // Beralih ke Mode Advance: pastikan wadah outline terbuka
+    bab.outlines.forEach((out) => {
+      out.expanded = true;
+    });
+  }
+
+  bab.mode = modeBaru;
+  simpan();
+  terapkanTampilanModeBab();
+}
+
+// Drag-and-Drop Pointer Helper (Berfungsi di Mouse PC & Layar Sentuh Android)
+function pasangDragHandle(handleEl, itemEl, containerEl, onReorder) {
+  handleEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const items = Array.from(containerEl.children);
+    const fromIdx = items.indexOf(itemEl);
+    if (fromIdx === -1) return;
+
+    let toIdx = fromIdx;
+    itemEl.classList.add('is-dragging');
+    handleEl.setPointerCapture(e.pointerId);
+
+    const onMove = (ev) => {
+      items.forEach((el) => el.classList.remove('drop-target-above', 'drop-target-below'));
+      const clientY = ev.clientY;
+      let targetIdx = fromIdx;
+
+      for (let i = 0; i < items.length; i++) {
+        const rect = items[i].getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        if (clientY < midY) {
+          targetIdx = i;
+          break;
+        }
+        targetIdx = i;
+      }
+
+      toIdx = targetIdx;
+      if (toIdx !== fromIdx && items[toIdx]) {
+        items[toIdx].classList.add(toIdx < fromIdx ? 'drop-target-above' : 'drop-target-below');
+      }
+    };
+
+    const onUp = () => {
+      handleEl.removeEventListener('pointermove', onMove);
+      handleEl.removeEventListener('pointerup', onUp);
+      handleEl.removeEventListener('pointercancel', onUp);
+      items.forEach((el) => el.classList.remove('is-dragging', 'drop-target-above', 'drop-target-below'));
+
+      if (toIdx !== fromIdx) {
+        onReorder(fromIdx, toIdx);
+      }
+    };
+
+    handleEl.addEventListener('pointermove', onMove);
+    handleEl.addEventListener('pointerup', onUp);
+    handleEl.addEventListener('pointercancel', onUp);
+  });
+}
+
+function buatElemenParagrafEditor(buku, bab, outIdx, pIdx, markupParagraf, pListEl, onRefresh) {
+  const outline = bab.outlines[outIdx];
+  const pItem = document.createElement('div');
+  pItem.className = 'paragraf-item';
+  pItem.dataset.outIdx = outIdx;
+  pItem.dataset.pIdx = pIdx;
+
+  pItem.innerHTML = `
+    <button type="button" class="drag-handle" title="Tahan & geser urutan paragraf">${DRAG_ICON_SVG}</button>
+    <div class="paragraf-editor" data-out-idx="${outIdx}" data-p-idx="${pIdx}" contenteditable="true" data-placeholder="Tulis paragraf di sini..."></div>
+    <button type="button" class="btn-delete-dark-red btn-del-paragraf" title="Hapus seluruh paragraf">&times;</button>
+  `;
+
+  const handleEl = pItem.querySelector('.drag-handle');
+  pasangDragHandle(handleEl, pItem, pListEl, (fromIdx, toIdx) => {
+    const [moved] = outline.paragraf.splice(fromIdx, 1);
+    outline.paragraf.splice(toIdx, 0, moved);
+    simpan();
+    onRefresh();
+  });
+
+  pItem.querySelector('.btn-del-paragraf').addEventListener('click', () => {
+    undoSnapshot = JSON.parse(JSON.stringify(bab.outlines));
+    if (outline.paragraf.length > 1) {
+      outline.paragraf.splice(pIdx, 1);
+    } else {
+      outline.paragraf[0] = '';
+    }
+    simpan();
+    perbaruiProgresBab();
+    onRefresh();
+    tampilkanToastWorkspace('Paragraf dihapus.', true);
+  });
+
+  const editorEl = pItem.querySelector('.paragraf-editor');
+  const diformatAwal = formatTeksKonsisten(markupParagraf, buku);
+  outline.paragraf[pIdx] = diformatAwal;
+  editorEl.innerHTML = renderMarkupEditorHTML(diformatAwal, buku);
+
+  editorEl.addEventListener('focus', () => {
+    lastActiveEditor = { el: editorEl, outIdx, pIdx };
+  });
+
+  editorEl.addEventListener('input', (e) => {
+    lastActiveEditor = { el: editorEl, outIdx, pIdx };
+    let markup = serializeEditor(editorEl);
+    outline.paragraf[pIdx] = markup;
+
+    const butuhRenderUlang =
+      e.inputType === 'insertText' && e.data && /[\s.,!?;:"'()—\-*]/.test(e.data);
+
+    if (butuhRenderUlang) {
+      const offset = getCaretOffset(editorEl);
+      const denganItalic = konversiBintangKeItalic(markup);
+      const diformat = formatTeksKonsisten(denganItalic, buku);
+      if (diformat !== markup) {
+        outline.paragraf[pIdx] = diformat;
+        editorEl.innerHTML = renderMarkupEditorHTML(diformat, buku);
+        const koreksiOffset = denganItalic !== markup ? Math.max(0, offset - 2) : offset;
+        setCaretOffset(editorEl, koreksiOffset);
+      }
+    }
+
+    simpan();
+    const badgeOut = $(`out-words-${outIdx}`);
+    if (badgeOut) badgeOut.textContent = `${hitungKataOutline(outline)} kata`;
+    perbaruiProgresBab();
+    periksaAutocomplete(editorEl, outIdx, pIdx);
+  });
+
+  editorEl.addEventListener('blur', () => {
+    setTimeout(() => {
+      const markup = serializeEditor(editorEl);
+      const diformat = formatTeksKonsisten(konversiBintangKeItalic(markup), buku);
+      outline.paragraf[pIdx] = diformat;
+      editorEl.innerHTML = renderMarkupEditorHTML(diformat, buku);
+      simpan();
+      tutupAutocomplete();
+    }, 170);
+  });
+
+  editorEl.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      toggleItalicAktif();
+      return;
+    }
+
+    if (!$('autocomplete-popup').classList.contains('hidden')) {
+      if (e.key === 'Tab' || e.key === 'Enter') {
+        e.preventDefault();
+        terapkanPilihanAutocomplete(acIndex);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        acIndex = (acIndex + 1) % acMatches.length;
+        renderPopupAutocomplete();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        acIndex = (acIndex - 1 + acMatches.length) % acMatches.length;
+        renderPopupAutocomplete();
+        return;
+      }
+      if (e.key === 'Escape') {
+        tutupAutocomplete();
+        return;
+      }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const teksPolos = editorEl.innerText.replace(/\r?\n/g, '');
+      const pos = getCaretOffset(editorEl);
+      const markupSekarang = serializeEditor(editorEl);
+
+      if (pos >= teksPolos.length) {
+        outline.paragraf[pIdx] = formatTeksKonsisten(markupSekarang, buku);
+        outline.paragraf.splice(pIdx + 1, 0, '');
+      } else {
+        const sebelum = formatTeksKonsisten(teksPolos.slice(0, pos).trimEnd(), buku);
+        const sesudah = teksPolos.slice(pos).trimStart();
+        outline.paragraf[pIdx] = sebelum;
+        outline.paragraf.splice(pIdx + 1, 0, sesudah);
+      }
+
+      simpan();
+      perbaruiProgresBab();
+      onRefresh();
+
+      const nextEditor = document.querySelector(`.paragraf-editor[data-out-idx="${outIdx}"][data-p-idx="${pIdx + 1}"]`);
+      if (nextEditor) setCaretOffset(nextEditor, 0);
+      return;
+    }
+
+    if (e.key === 'Backspace' && pIdx > 0 && getCaretOffset(editorEl) === 0) {
+      e.preventDefault();
+      const markupAtas = outline.paragraf[pIdx - 1];
+      const teksPolosAtas = stripItalicTags(markupAtas);
+      const markupBawah = serializeEditor(editorEl);
+      const pemisah = teksPolosAtas && markupBawah && !teksPolosAtas.endsWith(' ') ? ' ' : '';
+      const posisiGabung = teksPolosAtas.length + pemisah.length;
+
+      outline.paragraf[pIdx - 1] = markupAtas + pemisah + markupBawah;
+      outline.paragraf.splice(pIdx, 1);
+      simpan();
+      perbaruiProgresBab();
+      onRefresh();
+
+      const prevEditor = document.querySelector(`.paragraf-editor[data-out-idx="${outIdx}"][data-p-idx="${pIdx - 1}"]`);
+      if (prevEditor) setCaretOffset(prevEditor, posisiGabung);
+    }
+  });
+
+  return pItem;
+}
+
+function renderEditorModeNormal() {
+  const buku = bukuAktif();
+  const bab = babAktif();
+  if (!buku || !bab) return;
+
+  const listEl = $('daftar-paragraf-normal');
+  listEl.innerHTML = '';
+  const outline = bab.outlines[0];
+
+  outline.paragraf.forEach((markupParagraf, pIdx) => {
+    const pItem = buatElemenParagrafEditor(buku, bab, 0, pIdx, markupParagraf, listEl, renderEditorModeNormal);
+    listEl.appendChild(pItem);
+  });
+}
+
+function renderDaftarOutline() {
+  const buku = bukuAktif();
+  const bab = babAktif();
+  if (!buku || !bab) return;
+
+  const container = $('daftar-outline');
+  container.innerHTML = '';
+  $('outline-empty-state').classList.toggle('hidden', bab.outlines.length > 0);
+
+  bab.outlines.forEach((outline, outIdx) => {
+    if (!Array.isArray(outline.paragraf) || outline.paragraf.length === 0) {
+      outline.paragraf = [''];
+    }
+
+    const card = document.createElement('div');
+    card.className = `outline-card ${outline.expanded !== false ? 'open' : ''}`;
+    card.dataset.outIdx = outIdx;
+    const kataOutline = hitungKataOutline(outline);
+
+    card.innerHTML = `
+      <div class="outline-header">
+        <div class="outline-header-left">
+          <button type="button" class="drag-handle btn-drag-outline" title="Tahan & geser urutan outline">${DRAG_ICON_SVG}</button>
+          <span class="outline-num">#${outIdx + 1}</span>
+          <input type="text" class="outline-title-input" value="${escapeHTML(outline.judul)}" placeholder="Masukkan judul poin outline...">
+        </div>
+        <div class="outline-header-right">
+          <span class="outline-word-badge" id="out-words-${outIdx}">${kataOutline} kata</span>
+          <button type="button" class="btn-toggle-outline" title="Buka/Tutup">&#9662;</button>
+          <button type="button" class="btn-delete-dark-red btn-del-out" title="Hapus outline">&times;</button>
+        </div>
+      </div>
+      <div class="outline-body">
+        <div class="paragraf-list"></div>
+        <button type="button" class="btn-add-paragraf">+ Paragraf Baru</button>
+      </div>
+    `;
+
+    // Drag-and-drop urutan Outline
+    const dragOutHandle = card.querySelector('.btn-drag-outline');
+    pasangDragHandle(dragOutHandle, card, container, (fromIdx, toIdx) => {
+      const [moved] = bab.outlines.splice(fromIdx, 1);
+      bab.outlines.splice(toIdx, 0, moved);
+      simpan();
+      renderDaftarOutline();
+    });
+
+    card.querySelector('.outline-title-input').addEventListener('input', (e) => {
+      outline.judul = e.target.value;
+      simpan();
+    });
+
+    card.querySelector('.btn-toggle-outline').addEventListener('click', () => {
+      outline.expanded = outline.expanded === false;
+      card.classList.toggle('open', outline.expanded);
+      simpan();
+    });
+
+    card.querySelector('.btn-del-out').addEventListener('click', () => {
+      undoSnapshot = JSON.parse(JSON.stringify(bab.outlines));
+      bab.outlines.splice(outIdx, 1);
+      simpan();
+      perbaruiProgresBab();
+      renderDaftarOutline();
+      tampilkanToastWorkspace(`Outline "${outline.judul}" dihapus.`, true);
+    });
+
+    const pListEl = card.querySelector('.paragraf-list');
+    outline.paragraf.forEach((markupParagraf, pIdx) => {
+      const pItem = buatElemenParagrafEditor(buku, bab, outIdx, pIdx, markupParagraf, pListEl, renderDaftarOutline);
+      pListEl.appendChild(pItem);
+    });
+
+    card.querySelector('.btn-add-paragraf').addEventListener('click', () => {
+      outline.paragraf.push('');
+      simpan();
+      renderDaftarOutline();
+      const semuaEditor = document.querySelectorAll(`.paragraf-editor[data-out-idx="${outIdx}"]`);
+      if (semuaEditor.length > 0) semuaEditor[semuaEditor.length - 1].focus();
+    });
+
+    container.appendChild(card);
+  });
 }
 
 function toggleItalicAktif() {
@@ -936,244 +1321,7 @@ function sisipPemicuIstilah() {
   $(btnId)?.addEventListener('mousedown', (e) => e.preventDefault());
 });
 
-function renderDaftarOutline() {
-  const buku = bukuAktif();
-  const bab = babAktif();
-  if (!buku || !bab) return;
-
-  const container = $('daftar-outline');
-  container.innerHTML = '';
-  $('outline-empty-state').classList.toggle('hidden', bab.outlines.length > 0);
-
-  bab.outlines.forEach((outline, outIdx) => {
-    if (!Array.isArray(outline.paragraf) || outline.paragraf.length === 0) {
-      outline.paragraf = [''];
-    }
-
-    const card = document.createElement('div');
-    card.className = `outline-card ${outline.expanded !== false ? 'open' : ''}`;
-    const kataOutline = hitungKataOutline(outline);
-
-    card.innerHTML = `
-      <div class="outline-header">
-        <div class="outline-header-left">
-          <span class="outline-num">#${outIdx + 1}</span>
-          <input type="text" class="outline-title-input" value="${escapeHTML(outline.judul)}" placeholder="Masukkan judul poin outline...">
-        </div>
-        <div class="outline-header-right">
-          <span class="outline-word-badge" id="out-words-${outIdx}">${kataOutline} kata</span>
-          <button type="button" class="btn-move btn-out-up" title="Geser outline ke atas" ${outIdx === 0 ? 'disabled' : ''}>&#9650;</button>
-          <button type="button" class="btn-move btn-out-down" title="Geser outline ke bawah" ${outIdx === bab.outlines.length - 1 ? 'disabled' : ''}>&#9660;</button>
-          <button type="button" class="btn-toggle-outline" title="Buka/Tutup">&#9662;</button>
-          <button type="button" class="btn-delete-tokoh btn-del-out" title="Hapus outline">&times;</button>
-        </div>
-      </div>
-      <div class="outline-body">
-        <div class="paragraf-list"></div>
-        <button type="button" class="btn-add-paragraf">+ Paragraf Baru</button>
-      </div>
-    `;
-
-    card.querySelector('.outline-title-input').addEventListener('input', (e) => {
-      outline.judul = e.target.value;
-      simpan();
-    });
-
-    card.querySelector('.btn-toggle-outline').addEventListener('click', () => {
-      outline.expanded = outline.expanded === false;
-      card.classList.toggle('open', outline.expanded);
-      simpan();
-    });
-
-    card.querySelector('.btn-out-up').addEventListener('click', () => {
-      if (outIdx === 0) return;
-      [bab.outlines[outIdx - 1], bab.outlines[outIdx]] = [bab.outlines[outIdx], bab.outlines[outIdx - 1]];
-      simpan();
-      renderDaftarOutline();
-    });
-
-    card.querySelector('.btn-out-down').addEventListener('click', () => {
-      if (outIdx >= bab.outlines.length - 1) return;
-      [bab.outlines[outIdx + 1], bab.outlines[outIdx]] = [bab.outlines[outIdx], bab.outlines[outIdx + 1]];
-      simpan();
-      renderDaftarOutline();
-    });
-
-    card.querySelector('.btn-del-out').addEventListener('click', () => {
-      bab.outlines.splice(outIdx, 1);
-      simpan();
-      perbaruiProgresBab();
-      renderDaftarOutline();
-    });
-
-    const pListEl = card.querySelector('.paragraf-list');
-    outline.paragraf.forEach((markupParagraf, pIdx) => {
-      const pItem = document.createElement('div');
-      pItem.className = 'paragraf-item';
-      pItem.innerHTML = `
-        <div class="paragraf-controls">
-          <button type="button" class="btn-p-move btn-p-up" title="Geser paragraf ke atas" ${pIdx === 0 ? 'disabled' : ''}>&#9650;</button>
-          <button type="button" class="btn-p-move btn-p-down" title="Geser paragraf ke bawah" ${pIdx === outline.paragraf.length - 1 ? 'disabled' : ''}>&#9660;</button>
-        </div>
-        <div class="paragraf-editor" contenteditable="true" data-placeholder="Tulis paragraf di sini... (Enter = paragraf baru, Ctrl+I = miring, / = istilah)"></div>
-      `;
-
-      const editorEl = pItem.querySelector('.paragraf-editor');
-      const diformatAwal = formatTeksKonsisten(markupParagraf, buku);
-      outline.paragraf[pIdx] = diformatAwal;
-      editorEl.innerHTML = renderMarkupEditorHTML(diformatAwal, buku);
-
-      editorEl.addEventListener('focus', () => {
-        lastActiveEditor = { el: editorEl, outIdx, pIdx };
-      });
-
-      pItem.querySelector('.btn-p-up').addEventListener('click', () => {
-        if (pIdx === 0) return;
-        [outline.paragraf[pIdx - 1], outline.paragraf[pIdx]] = [outline.paragraf[pIdx], outline.paragraf[pIdx - 1]];
-        simpan();
-        renderDaftarOutline();
-      });
-
-      pItem.querySelector('.btn-p-down').addEventListener('click', () => {
-        if (pIdx >= outline.paragraf.length - 1) return;
-        [outline.paragraf[pIdx + 1], outline.paragraf[pIdx]] = [outline.paragraf[pIdx], outline.paragraf[pIdx + 1]];
-        simpan();
-        renderDaftarOutline();
-      });
-
-      editorEl.addEventListener('input', (e) => {
-        lastActiveEditor = { el: editorEl, outIdx, pIdx };
-        let markup = serializeEditor(editorEl);
-        outline.paragraf[pIdx] = markup;
-
-        const butuhRenderUlang =
-          e.inputType === 'insertText' && e.data && /[\s.,!?;:"'()—\-*]/.test(e.data);
-
-        if (butuhRenderUlang) {
-          const offset = getCaretOffset(editorEl);
-          const denganItalic = konversiBintangKeItalic(markup);
-          const diformat = formatTeksKonsisten(denganItalic, buku);
-          if (diformat !== markup) {
-            outline.paragraf[pIdx] = diformat;
-            editorEl.innerHTML = renderMarkupEditorHTML(diformat, buku);
-            const koreksiOffset = denganItalic !== markup ? Math.max(0, offset - 2) : offset;
-            setCaretOffset(editorEl, koreksiOffset);
-          }
-        }
-
-        simpan();
-        $(`out-words-${outIdx}`).textContent = `${hitungKataOutline(outline)} kata`;
-        perbaruiProgresBab();
-        periksaAutocomplete(editorEl, outIdx, pIdx);
-      });
-
-      editorEl.addEventListener('blur', () => {
-        setTimeout(() => {
-          const markup = serializeEditor(editorEl);
-          const diformat = formatTeksKonsisten(konversiBintangKeItalic(markup), buku);
-          outline.paragraf[pIdx] = diformat;
-          editorEl.innerHTML = renderMarkupEditorHTML(diformat, buku);
-          simpan();
-          tutupAutocomplete();
-        }, 170);
-      });
-
-      editorEl.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
-          e.preventDefault();
-          toggleItalicAktif();
-          return;
-        }
-
-        if (!$('autocomplete-popup').classList.contains('hidden')) {
-          if (e.key === 'Tab' || e.key === 'Enter') {
-            e.preventDefault();
-            terapkanPilihanAutocomplete(acIndex);
-            return;
-          }
-          if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            acIndex = (acIndex + 1) % acMatches.length;
-            renderPopupAutocomplete();
-            return;
-          }
-          if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            acIndex = (acIndex - 1 + acMatches.length) % acMatches.length;
-            renderPopupAutocomplete();
-            return;
-          }
-          if (e.key === 'Escape') {
-            tutupAutocomplete();
-            return;
-          }
-        }
-
-        if (e.key === 'Enter' && !e.shiftKey) {
-          e.preventDefault();
-          const teksPolos = editorEl.innerText.replace(/\r?\n/g, '');
-          const pos = getCaretOffset(editorEl);
-          const markupSekarang = serializeEditor(editorEl);
-
-          if (pos >= teksPolos.length) {
-            outline.paragraf[pIdx] = formatTeksKonsisten(markupSekarang, buku);
-            outline.paragraf.splice(pIdx + 1, 0, '');
-          } else {
-            const sebelum = formatTeksKonsisten(teksPolos.slice(0, pos).trimEnd(), buku);
-            const sesudah = teksPolos.slice(pos).trimStart();
-            outline.paragraf[pIdx] = sebelum;
-            outline.paragraf.splice(pIdx + 1, 0, sesudah);
-          }
-
-          simpan();
-          perbaruiProgresBab();
-          renderDaftarOutline();
-
-          const semuaEditor = document.querySelectorAll('.outline-card')[outIdx]?.querySelectorAll('.paragraf-editor');
-          if (semuaEditor && semuaEditor[pIdx + 1]) {
-            setCaretOffset(semuaEditor[pIdx + 1], 0);
-          }
-          return;
-        }
-
-        if (e.key === 'Backspace' && pIdx > 0 && getCaretOffset(editorEl) === 0) {
-          e.preventDefault();
-          const markupAtas = outline.paragraf[pIdx - 1];
-          const teksPolosAtas = stripItalicTags(markupAtas);
-          const markupBawah = serializeEditor(editorEl);
-          const pemisah = teksPolosAtas && markupBawah && !teksPolosAtas.endsWith(' ') ? ' ' : '';
-          const posisiGabung = teksPolosAtas.length + pemisah.length;
-
-          outline.paragraf[pIdx - 1] = markupAtas + pemisah + markupBawah;
-          outline.paragraf.splice(pIdx, 1);
-          simpan();
-          perbaruiProgresBab();
-          renderDaftarOutline();
-
-          const semuaEditor = document.querySelectorAll('.outline-card')[outIdx]?.querySelectorAll('.paragraf-editor');
-          if (semuaEditor && semuaEditor[pIdx - 1]) {
-            setCaretOffset(semuaEditor[pIdx - 1], posisiGabung);
-          }
-        }
-      });
-
-      pListEl.appendChild(pItem);
-    });
-
-    card.querySelector('.btn-add-paragraf').addEventListener('click', () => {
-      outline.paragraf.push('');
-      simpan();
-      renderDaftarOutline();
-      const semuaEditor = document.querySelectorAll('.outline-card')[outIdx]?.querySelectorAll('.paragraf-editor');
-      if (semuaEditor && semuaEditor.length > 0) {
-        semuaEditor[semuaEditor.length - 1].focus();
-      }
-    });
-
-    container.appendChild(card);
-  });
-}
-
+// ================= AUTOCOMPLETE TOKOH & ISTILAH =================
 function periksaAutocomplete(editorEl, outIdx, pIdx) {
   const buku = bukuAktif();
   if (!buku) return tutupAutocomplete();
@@ -1265,8 +1413,7 @@ function renderPopupAutocomplete() {
     if (item.tipe === 'istilah') {
       row.innerHTML = `
         <div class="autocomplete-item-left">
-          <span class="istilah-badge-icon">/</span>
-          <span style="color: #fbbf24;">${escapeHTML(item.teks)}</span>
+          <span style="color: #fbbf24;">/ ${escapeHTML(item.teks)}</span>
         </div>
         <span class="autocomplete-role">${escapeHTML(item.peran)}</span>
       `;
@@ -1314,82 +1461,146 @@ function terapkanPilihanAutocomplete(idx) {
   setCaretOffset(el, offset);
 
   simpan();
-  $(`out-words-${outIdx}`).textContent = `${hitungKataOutline(bab.outlines[outIdx])} kata`;
+  const badgeOut = $(`out-words-${outIdx}`);
+  if (badgeOut) badgeOut.textContent = `${hitungKataOutline(bab.outlines[outIdx])} kata`;
   perbaruiProgresBab();
   tutupAutocomplete();
 }
 
 function tutupAutocomplete() {
-  $('autocomplete-popup').classList.add('hidden');
+  $('autocomplete-popup')?.classList.add('hidden');
   acMatches = [];
   acIndex = 0;
   acTargetInfo = null;
 }
 
-// ================= VIEW 4: PREVIEW BAB =================
-function bukaPreviewBab() {
+// ================= TAB 5: PRATINJAU BAB & LOMPAT KE EDITOR =================
+function bukaTabPratinjauBab() {
+  const buku = bukuAktif();
+  if (!buku) return;
+
+  const selBab = $('select-bab-pratinjau');
+  selBab.innerHTML = '';
+
+  if (buku.bab.length === 0) {
+    $('preview-paper').innerHTML = `<p style="text-indent: 0; color: #71717a; text-align: center;">Belum ada bab yang ditulis pada buku ini.</p>`;
+    $('preview-word-summary').textContent = 'Total: 0 Kata';
+    return;
+  }
+
+  buku.bab.forEach((b) => {
+    const opt = document.createElement('option');
+    opt.value = b.id;
+    opt.textContent = b.judul;
+    selBab.appendChild(opt);
+  });
+
+  if (!idBabAktif || !buku.bab.some((b) => b.id === idBabAktif)) {
+    idBabAktif = buku.bab[0].id;
+  }
+  selBab.value = idBabAktif;
+  muatFilterOutlinePratinjau();
+  renderKontenPreview('ALL');
+}
+
+function muatFilterOutlinePratinjau() {
   const bab = babAktif();
+  const select = $('select-filter-preview');
+  select.innerHTML = `<option value="ALL">Semua Outline</option>`;
   if (!bab) return;
 
-  $('preview-judul-bab').textContent = `Preview: ${bab.judul}`;
-  const select = $('select-filter-preview');
-  select.innerHTML = `<option value="ALL">Semua Outline (Gabungan)</option>`;
-
+  select.classList.toggle('hidden', bab.mode === 'normal');
   bab.outlines.forEach((out, idx) => {
     const opt = document.createElement('option');
     opt.value = idx.toString();
-    opt.textContent = `Outline #${idx + 1}: ${out.judul}`;
+    opt.textContent = `#${idx + 1}: ${out.judul}`;
     select.appendChild(opt);
   });
-
-  perbaruiProgresBab();
-  renderKontenPreview('ALL');
-  tampilkanView('view-preview-bab');
 }
 
 function renderKontenPreview(filterVal) {
   const buku = bukuAktif();
   const bab = babAktif();
-  if (!buku || !bab) return;
-
   const paper = $('preview-paper');
   paper.innerHTML = '';
+  if (!buku || !bab) return;
 
-  const outlineTerpilih =
-    filterVal === 'ALL' ? bab.outlines : [bab.outlines[parseInt(filterVal, 10)]].filter(Boolean);
+  const indeksOutline =
+    filterVal === 'ALL'
+      ? bab.outlines.map((_, idx) => idx)
+      : [parseInt(filterVal, 10)].filter((n) => !Number.isNaN(n) && bab.outlines[n]);
 
-  let semuaParagraf = [];
-  outlineTerpilih.forEach((out) => {
-    (out.paragraf || []).forEach((p) => {
+  const daftarTampil = [];
+  indeksOutline.forEach((outIdx) => {
+    const out = bab.outlines[outIdx];
+    (out.paragraf || []).forEach((p, pIdx) => {
       const bersih = p.trim();
-      if (bersih) semuaParagraf.push(formatTeksKonsisten(bersih, buku));
+      if (bersih) {
+        daftarTampil.push({
+          outIdx,
+          pIdx,
+          markup: formatTeksKonsisten(bersih, buku)
+        });
+      }
     });
   });
 
-  const totalKataPreview = semuaParagraf.reduce((acc, p) => acc + hitungKata(p), 0);
-  $('preview-word-summary').textContent = `Menampilkan ${semuaParagraf.length} Paragraf (${totalKataPreview.toLocaleString('id-ID')} Kata)`;
+  const totalKataPreview = daftarTampil.reduce((acc, item) => acc + hitungKata(item.markup), 0);
+  $('preview-word-summary').textContent = `${daftarTampil.length} Paragraf (${totalKataPreview.toLocaleString('id-ID')} Kata)`;
 
-  if (semuaParagraf.length === 0) {
-    paper.innerHTML = `<p style="text-indent: 0; color: #71717a; text-align: center;">Belum ada isi cerita pada pilihan outline ini.</p>`;
+  if (daftarTampil.length === 0) {
+    paper.innerHTML = `<p style="text-indent: 0; color: #71717a; text-align: center;">Belum ada isi cerita pada bab ini.</p>`;
     return;
   }
 
-  semuaParagraf.forEach((pMarkup) => {
+  daftarTampil.forEach((item) => {
     const pEl = document.createElement('p');
-    pEl.innerHTML = renderMarkupEditorHTML(pMarkup, buku);
+    pEl.title = 'Klik 2x untuk mengedit paragraf ini';
+    pEl.innerHTML = renderMarkupEditorHTML(item.markup, buku);
+
+    // Trigger Desktop (dblclick) & Mobile Touch (double-tap cepat)
+    let lastTap = 0;
+    pEl.addEventListener('dblclick', () => lompatEditParagraf(item.outIdx, item.pIdx));
+    pEl.addEventListener('touchend', () => {
+      const now = Date.now();
+      if (now - lastTap < 320) {
+        lompatEditParagraf(item.outIdx, item.pIdx);
+      }
+      lastTap = now;
+    });
+
     paper.appendChild(pEl);
   });
 }
 
-// ================= VIEW 5: TERAPKAN & HASIL FINAL BAB =================
-function terapkanKeBabUtuh() {
-  const buku = bukuAktif();
+function lompatEditParagraf(outIdx, pIdx) {
   const bab = babAktif();
-  if (!buku || !bab) return;
+  if (!bab) return;
 
-  const total = hitungKataBab(bab);
-  if (total < bab.targetKata) return;
+  if (bab.mode !== 'normal' && bab.outlines[outIdx]) {
+    bab.outlines[outIdx].expanded = true;
+  }
 
+  aktifkanTabWorkspace('bab');
+  bukaEditorBabWorkspace(bab.id);
+
+  requestAnimationFrame(() => {
+    const targetEditor = document.querySelector(`.paragraf-editor[data-out-idx="${outIdx}"][data-p-idx="${pIdx}"]`);
+    if (!targetEditor) return;
+
+    const cardItem = targetEditor.closest('.paragraf-item');
+    if (cardItem) {
+      cardItem.classList.remove('flash-highlight');
+      void cardItem.offsetWidth;
+      cardItem.classList.add('flash-highlight');
+    }
+
+    targetEditor.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setCaretOffset(targetEditor, targetEditor.innerText.length);
+  });
+}
+
+function dapatkanTeksFinalBab(buku, bab) {
   const semuaParagraf = [];
   bab.outlines.forEach((out) => {
     (out.paragraf || []).forEach((p) => {
@@ -1397,38 +1608,115 @@ function terapkanKeBabUtuh() {
       if (bersih) semuaParagraf.push(bersih);
     });
   });
-
-  bab.teksFinal = semuaParagraf.join('\n\n');
-  bab.status = 'Selesai';
-  simpan();
-  renderRakBuku();
-  bukaHasilFinalBab();
+  return semuaParagraf.join('\n\n');
 }
 
-function bukaHasilFinalBab() {
+function terapkanStatusSelesaiBab() {
+  const buku = bukuAktif();
   const bab = babAktif();
-  if (!bab) return;
+  if (!buku || !bab) return;
 
-  $('final-judul-bab').textContent = bab.judul;
-  const kontenEl = $('final-konten-bab');
-  kontenEl.innerHTML = '';
+  if (hitungKataBab(bab) < bab.targetKata) return;
 
-  const paragrafList = (bab.teksFinal || '').split(/\n\n+/).filter((p) => p.trim());
-  paragrafList.forEach((p) => {
-    const pEl = document.createElement('p');
-    pEl.innerHTML = renderMarkupFinalHTML(p.trim());
-    kontenEl.appendChild(pEl);
-  });
+  bab.teksFinal = dapatkanTeksFinalBab(buku, bab);
+  bab.status = 'Selesai';
+  simpan();
+  aktifkanTabWorkspace('pratinjau');
+  tampilkanToastWorkspace(`Bab "${bab.judul}" ditandai selesai & siap disalin!`);
+}
 
-  $('notifikasi-salin').classList.add('hidden');
-  tampilkanView('view-final-bab');
+// ================= FORM MODAL BUKU & BAB =================
+function bukaFormBuku(editMode = false) {
+  modeEditBuku = editMode;
+  $('form-buku-baru').reset();
+
+  if (editMode && bukuAktif()) {
+    const buku = bukuAktif();
+    $('modal-buku-judul').textContent = 'Edit Informasi Buku';
+    $('btn-submit-buku').textContent = 'Simpan Perubahan';
+    $('input-judul').value = buku.judul;
+    $('input-status').value = buku.status;
+    $('input-target').value = buku.targetKata;
+    $('input-blurb').value = buku.blurb || '';
+
+    warnaSampul = buku.warna || '#1e3a5f';
+    document.querySelectorAll('.warna-opsi').forEach((b) => {
+      b.classList.toggle('active', b.dataset.color === warnaSampul);
+    });
+
+    coverBase64 = buku.cover || '';
+    if (coverBase64) {
+      $('preview-cover-img').src = coverBase64;
+      $('preview-cover-box').classList.remove('hidden');
+    } else {
+      $('preview-cover-box').classList.add('hidden');
+    }
+  } else {
+    $('modal-buku-judul').textContent = 'Buat Buku Baru';
+    $('btn-submit-buku').textContent = 'Simpan Buku';
+    coverBase64 = '';
+    $('preview-cover-box').classList.add('hidden');
+    warnaSampul = '#1e3a5f';
+    document.querySelectorAll('.warna-opsi').forEach((b, i) => b.classList.toggle('active', i === 0));
+  }
+
+  $('modal-buat-buku').classList.remove('hidden');
+  $('input-judul').focus();
+}
+
+function bukaFormBab(editMode = false) {
+  const buku = bukuAktif();
+  if (!buku) return;
+  modeEditBab = editMode;
+
+  if (editMode && babAktif()) {
+    const bab = babAktif();
+    $('modal-bab-judul').textContent = 'Edit Judul & Target Bab';
+    $('btn-submit-bab').textContent = 'Simpan Perubahan';
+    $('input-judul-bab').value = bab.judul;
+    $('input-target-bab').value = bab.targetKata;
+    $('input-mode-bab-awal').value = bab.mode || 'advance';
+  } else {
+    $('modal-bab-judul').textContent = 'Buat Bab Baru';
+    $('btn-submit-bab').textContent = 'Mulai Menulis →';
+    $('input-judul-bab').value = `Bab ${buku.bab.length + 1}`;
+    $('input-target-bab').value = buku.targetKata || 1000;
+    $('input-mode-bab-awal').value = 'advance';
+  }
+
+  $('modal-bab-form').classList.remove('hidden');
+  $('input-judul-bab').focus();
 }
 
 // ================= EVENT LISTENER GLOBAL =================
 document.addEventListener('click', (e) => {
   const t = e.target;
 
-  // Backup & Import JSON
+  // Tutup dropdown titik tiga jika klik di luar
+  if (!t.closest('.menu-dots-wrap')) {
+    $('dropdown-opsi-buku')?.classList.add('hidden');
+  }
+
+  // Undo Hapus Paragraf / Outline / Bab
+  if (t.closest('#btn-undo-aksi') && undoSnapshot) {
+    const buku = bukuAktif();
+    if (buku) {
+      if (Array.isArray(undoSnapshot) && undoSnapshot[0]?.outlines !== undefined) {
+        buku.bab = undoSnapshot;
+        simpan();
+        renderDaftarBabWorkspace();
+      } else if (babAktif()) {
+        babAktif().outlines = undoSnapshot;
+        simpan();
+        perbaruiProgresBab();
+        terapkanTampilanModeBab();
+      }
+    }
+    undoSnapshot = null;
+    $('notifikasi-workspace')?.classList.add('hidden');
+  }
+
+  // Export & Import JSON
   if (t.closest('#btn-export-json')) exportBackupJSON();
   if (t.closest('#btn-import-json')) $('input-import-json').click();
   if (t.closest('#btn-tutup-import') || t.closest('#btn-batal-import')) {
@@ -1439,11 +1727,9 @@ document.addEventListener('click', (e) => {
   if (t.closest('#btn-import-merge')) terapkanImportBackup('merge');
   if (t.closest('#btn-import-replace')) terapkanImportBackup('replace');
 
-  // Rak & Detail Buku
+  // Tambah & Edit Buku
   if (t.closest('#btn-tambah-buku')) bukaFormBuku(false);
-  if (t.closest('#btn-edit-buku')) bukaFormBuku(true);
   if (t.closest('#btn-tutup-buat') || t.closest('#btn-batal-buat')) $('modal-buat-buku').classList.add('hidden');
-  if (t.closest('#btn-tutup-detail')) $('modal-detail-buku').classList.add('hidden');
 
   if (t.classList.contains('warna-opsi')) {
     document.querySelectorAll('.warna-opsi').forEach((b) => b.classList.remove('active'));
@@ -1457,52 +1743,75 @@ document.addEventListener('click', (e) => {
     $('preview-cover-box').classList.add('hidden');
   }
 
-  if (t.closest('#btn-hapus-buku') && idBukuAktif) {
-    if (!konfirmasiHapus) {
-      konfirmasiHapus = true;
-      t.textContent = 'Yakin Hapus?';
-    } else {
-      window.CloudSync?.deleteBook(idBukuAktif);
-      daftarBuku = daftarBuku.filter((b) => b.id !== idBukuAktif);
-      simpan();
-      renderRakBuku();
-      $('modal-detail-buku').classList.add('hidden');
-      idBukuAktif = null;
-    }
+  // Menu Titik Tiga Workspace
+  if (t.closest('#btn-menu-titik-tiga')) {
+    $('dropdown-opsi-buku').classList.toggle('hidden');
+  }
+  if (t.closest('#btn-opsi-edit-buku')) {
+    $('dropdown-opsi-buku').classList.add('hidden');
+    bukaFormBuku(true);
+  }
+  if (t.closest('#btn-opsi-hapus-buku') && bukuAktif()) {
+    $('dropdown-opsi-buku').classList.add('hidden');
+    $('teks-konfirmasi-hapus-buku').textContent = `Apakah Anda yakin ingin menghapus "${bukuAktif().judul}" beserta seluruh isinya?`;
+    $('modal-hapus-buku').classList.remove('hidden');
+  }
+  if (t.closest('#btn-tutup-hapus-buku') || t.closest('#btn-batal-hapus-buku')) {
+    $('modal-hapus-buku').classList.add('hidden');
+  }
+  if (t.closest('#btn-konfirmasi-hapus-buku') && idBukuAktif) {
+    window.CloudSync?.deleteBook(idBukuAktif);
+    daftarBuku = daftarBuku.filter((b) => b.id !== idBukuAktif);
+    simpan();
+    $('modal-hapus-buku').classList.add('hidden');
+    idBukuAktif = null;
+    renderRakBuku();
+    tampilkanView('view-rak');
+    tampilkanToastRak('Buku berhasil dihapus.');
   }
 
-  // Navigasi Daftar Bab
-  if (t.closest('#btn-buka-bab')) bukaHalamanDaftarBab();
+  // Navigasi Kembali ke Rak & Tab Workspace
   if (t.closest('#btn-kembali-rak')) {
     renderRakBuku();
     tampilkanView('view-rak');
   }
-  if (t.closest('#btn-kelola-tokoh-shortcut') && idBukuAktif) bukaDetailBuku(idBukuAktif);
+  const tabBtn = t.closest('.ws-tab');
+  if (tabBtn) {
+    aktifkanTabWorkspace(tabBtn.dataset.tab);
+  }
+
+  // Tab Bab & Mode Normal/Advance
   if (t.closest('#btn-tambah-bab')) bukaFormBab(false);
   if (t.closest('#btn-edit-meta-bab')) bukaFormBab(true);
   if (t.closest('#btn-tutup-bab-form') || t.closest('#btn-batal-bab-form')) $('modal-bab-form').classList.add('hidden');
-
-  // Toolbar Format Editor
-  if (t.closest('#btn-format-italic')) toggleItalicAktif();
-  if (t.closest('#btn-sisip-istilah')) sisipPemicuIstilah();
-
-  // Navigasi Editor Outline & Preview
-  if (t.closest('#btn-kembali-daftar-bab') || t.closest('#btn-final-ke-daftar-bab')) bukaHalamanDaftarBab();
-  if (t.closest('#btn-buka-preview')) bukaPreviewBab();
-  if (t.closest('#btn-kembali-edit-outline') || t.closest('#btn-edit-ulang-outline')) bukaEditorOutlineBab();
-
-  // Terapkan Bab Utuh
-  if (t.closest('#btn-terapkan-bab') || t.closest('#btn-terapkan-dari-preview')) terapkanKeBabUtuh();
-
-  // Aksi Hasil Final Bab
-  if (t.closest('#btn-toggle-kertas')) {
-    const paper = $('final-paper');
-    const jadiTerang = paper.classList.toggle('paper-light');
-    t.textContent = jadiTerang ? 'Mode Kertas Gelap' : 'Mode Kertas Putih (Teks Hitam)';
+  if (t.closest('#btn-kembali-daftar-bab')) {
+    idBabAktif = null;
+    tampilkanDaftarBabSubview();
+  }
+  if (t.closest('#btn-mode-normal')) ubahModeBab('normal');
+  if (t.closest('#btn-mode-advance')) ubahModeBab('advance');
+  if (t.closest('#btn-add-paragraf-normal') && babAktif()) {
+    babAktif().outlines[0].paragraf.push('');
+    simpan();
+    renderEditorModeNormal();
+    const editors = document.querySelectorAll('#daftar-paragraf-normal .paragraf-editor');
+    if (editors.length) editors[editors.length - 1].focus();
   }
 
-  if (t.closest('#btn-salin-novel') && babAktif()) {
-    const markupFinal = babAktif().teksFinal || '';
+  // Toolbar Format & Terapkan Bab
+  if (t.closest('#btn-format-italic')) toggleItalicAktif();
+  if (t.closest('#btn-sisip-istilah')) sisipPemicuIstilah();
+  if (t.closest('#btn-terapkan-bab')) terapkanStatusSelesaiBab();
+
+  // Tab Pratinjau Bab (Kertas Putih, Salin, Word, TXT)
+  if (t.closest('#btn-toggle-kertas')) {
+    const paper = $('preview-paper');
+    const jadiTerang = paper.classList.toggle('paper-light');
+    t.textContent = jadiTerang ? 'Kertas Gelap' : 'Kertas Putih';
+  }
+
+  if (t.closest('#btn-salin-novel') && bukuAktif() && babAktif()) {
+    const markupFinal = dapatkanTeksFinalBab(bukuAktif(), babAktif());
     const teksPolos = stripItalicTags(markupFinal);
     const htmlRich = markupFinal
       .split(/\n\n+/)
@@ -1527,15 +1836,16 @@ document.addEventListener('click', (e) => {
     }
   }
 
-  if (t.closest('#btn-unduh-txt') && babAktif()) {
+  if (t.closest('#btn-unduh-txt') && bukuAktif() && babAktif()) {
     const bab = babAktif();
-    const isi = `${bab.judul}\n\n${stripItalicTags(bab.teksFinal)}`;
+    const isi = `${bab.judul}\n\n${stripItalicTags(dapatkanTeksFinalBab(bukuAktif(), bab))}`;
     unduhFileTeks(`${bab.judul.replace(/[^a-z0-9]/gi, '_')}.txt`, 'text/plain;charset=utf-8', isi);
   }
 
-  if (t.closest('#btn-unduh-word') && babAktif()) {
+  if (t.closest('#btn-unduh-word') && bukuAktif() && babAktif()) {
     const bab = babAktif();
-    const paragrafHTML = (bab.teksFinal || '')
+    const teksFinal = dapatkanTeksFinalBab(bukuAktif(), bab);
+    const paragrafHTML = teksFinal
       .split(/\n\n+/)
       .map((p) => `<p style="text-indent: 2em; margin-bottom: 12pt; line-height: 1.6; color: #000000; font-family: 'Times New Roman', serif; font-size: 12pt;">${renderMarkupFinalHTML(p)}</p>`)
       .join('');
@@ -1558,7 +1868,13 @@ $('input-import-json')?.addEventListener('change', (e) => {
   if (file) prosesFileImportJSON(file);
 });
 
-// Filter Dropdown Preview
+// Dropdown Pilih Bab & Outline di Tab Pratinjau Bab
+$('select-bab-pratinjau')?.addEventListener('change', (e) => {
+  idBabAktif = e.target.value;
+  muatFilterOutlinePratinjau();
+  renderKontenPreview('ALL');
+});
+
 $('select-filter-preview')?.addEventListener('change', (e) => {
   renderKontenPreview(e.target.value);
 });
@@ -1603,23 +1919,27 @@ $('form-buku-baru')?.addEventListener('submit', (e) => {
   if (modeEditBuku && bukuAktif()) {
     Object.assign(bukuAktif(), dataForm);
     simpan();
-    renderRakBuku();
     $('modal-buat-buku').classList.add('hidden');
-    bukaDetailBuku(idBukuAktif);
+    $('ws-judul-buku').textContent = bukuAktif().judul;
+    const statusEl = $('ws-status-buku');
+    statusEl.textContent = bukuAktif().status;
+    statusEl.className = `status-badge ${bukuAktif().status === 'On-Going' ? 'status-ongoing' : bukuAktif().status === 'Tamat' ? 'status-tamat' : ''}`;
+    tampilkanToastWorkspace('Informasi buku diperbarui.');
   } else {
-    daftarBuku.unshift(
-      normalisasiBuku({
-        id: Date.now().toString(),
-        ...dataForm,
-        tokoh: [],
-        istilah: [],
-        bab: [],
-        dibuatPada: new Date().toISOString()
-      })
-    );
+    const bukuBaru = normalisasiBuku({
+      id: Date.now().toString(),
+      ...dataForm,
+      catatanAlur: '',
+      tokoh: [],
+      istilah: [],
+      bab: [],
+      dibuatPada: new Date().toISOString()
+    });
+    daftarBuku.unshift(bukuBaru);
     simpan();
     renderRakBuku();
     $('modal-buat-buku').classList.add('hidden');
+    bukaWorkspaceBuku(bukuBaru.id, 'tokoh');
   }
 });
 
@@ -1655,7 +1975,6 @@ $('form-tambah-tokoh')?.addEventListener('submit', (e) => {
   buku.tokoh.push(tokohBaru);
   expandedTokohId = tokohBaru.id;
   simpan();
-  renderRakBuku();
 
   $('input-nama-tokoh').value = '';
   warnaTokoh = warnaTersedia(buku.tokoh);
@@ -1687,7 +2006,6 @@ $('form-tambah-istilah')?.addEventListener('submit', (e) => {
   $('input-kata-istilah').value = '';
   $('input-ket-istilah').value = '';
   simpan();
-  renderRakBuku();
   renderDaftarIstilah(buku);
 });
 
@@ -1699,6 +2017,7 @@ $('form-bab')?.addEventListener('submit', (e) => {
 
   const judul = $('input-judul-bab').value.trim();
   const targetKata = parseInt($('input-target-bab').value, 10) || 1000;
+  const modeDipilih = $('input-mode-bab-awal').value === 'normal' ? 'normal' : 'advance';
   if (!judul) return;
 
   if (modeEditBab && babAktif()) {
@@ -1706,22 +2025,25 @@ $('form-bab')?.addEventListener('submit', (e) => {
     babAktif().targetKata = targetKata;
     simpan();
     $('modal-bab-form').classList.add('hidden');
-    bukaEditorOutlineBab();
+    ubahModeBab(modeDipilih);
+    bukaEditorBabWorkspace(babAktif().id);
   } else {
     const babBaru = {
       id: Date.now().toString(),
       judul,
       targetKata,
       status: 'Draft',
-      outlines: [],
+      mode: modeDipilih,
+      outlines:
+        modeDipilih === 'normal'
+          ? [{ id: `${Date.now()}_n`, judul: 'Isi Cerita', expanded: true, paragraf: [''] }]
+          : [],
       teksFinal: ''
     };
     buku.bab.push(babBaru);
-    idBabAktif = babBaru.id;
     simpan();
-    renderRakBuku();
     $('modal-bab-form').classList.add('hidden');
-    bukaEditorOutlineBab();
+    bukaEditorBabWorkspace(babBaru.id);
   }
 });
 
@@ -1766,8 +2088,11 @@ window.WriterSyncBridge = {
 
       if (!$('view-rak').classList.contains('hidden')) {
         renderRakBuku();
-      } else if (!$('view-bab-list').classList.contains('hidden')) {
-        bukaHalamanDaftarBab();
+      } else if (bukuAktif()) {
+        $('catatan-alur-editor').innerHTML = bukuAktif().catatanAlur || '';
+        renderDaftarTokoh(bukuAktif());
+        renderDaftarIstilah(bukuAktif());
+        renderDaftarBabWorkspace();
       }
     } finally {
       sedangTerimaDariCloud = false;

@@ -1,10 +1,11 @@
-const CACHE_NAME = 'writerapp-cache-v8';
+const CACHE_NAME = 'writerapp-cache-v9';
 
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './style.css?v=7',
-  './app.js?v=7',
+  './style.css?v=9',
+  './app.js?v=9',
+  './firebase-sync.js?v=2',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'

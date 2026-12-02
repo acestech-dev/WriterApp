@@ -55,9 +55,8 @@ async function hapusBukuDiCloud(bookId) {
   await deleteDoc(ref);
 }
 
-// Sinkronisasi dua arah saat login atau saat tombol Sinkronkan Sekarang ditekan
 async function sinkronisasiAwal(user) {
-  setStatusUI('Menyinkronkan...', 'Menggabungkan data lokal & cloud...');
+  setStatusUI('Sync...', 'Menggabungkan data lokal & cloud...');
   const colRef = collection(db, 'users', user.uid, 'books');
   const snap = await getDocs(colRef);
 
@@ -69,12 +68,10 @@ async function sinkronisasiAwal(user) {
     cloudList.push(data);
   });
 
-  // Tarik pembaruan yang lebih baru dari Cloud ke Lokal
   if (window.WriterSyncBridge && cloudList.length > 0) {
     await window.WriterSyncBridge.applyCloudBooks(cloudList);
   }
 
-  // Unggah buku lokal yang belum ada atau lebih baru ke Cloud
   const lokalList = window.WriterSyncBridge?.getBooks() || [];
   for (const bukuLokal of lokalList) {
     const bukuCloud = cloudMap.get(bukuLokal.id);
@@ -87,7 +84,7 @@ async function sinkronisasiAwal(user) {
   }
 
   const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-  setStatusUI('Cloud Aktif', `Tersinkron (${jam})`);
+  setStatusUI('Cloud', `Tersinkron (${jam})`);
 }
 
 function mulaiListenerRealtime(user) {
@@ -106,10 +103,10 @@ function mulaiListenerRealtime(user) {
         window.WriterSyncBridge.applyCloudBooks(booksDariCloud);
       }
       const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-      setStatusUI('Cloud Aktif', `Tersinkron (${jam})`);
+      setStatusUI('Cloud', `Tersinkron (${jam})`);
     },
     () => {
-      setStatusUI('Cloud (Offline)', 'Menunggu koneksi internet...');
+      setStatusUI('Offline', 'Menunggu koneksi internet...');
     }
   );
 }
@@ -129,20 +126,20 @@ onAuthStateChanged(auth, async (user) => {
       await sinkronisasiAwal(user);
       mulaiListenerRealtime(user);
     } catch {
-      setStatusUI('Cloud (Offline)', 'Tersimpan lokal, akan sync saat online');
+      setStatusUI('Offline', 'Tersimpan lokal, akan sync saat online');
     }
   } else {
     if (unsubscribeBooks) unsubscribeBooks();
     formLogin?.classList.remove('hidden');
     panelLogin?.classList.add('hidden');
-    setStatusUI('Sync Cloud (Login)', 'Belum masuk akun');
+    setStatusUI('Login', 'Belum masuk akun');
   }
 });
 
 window.CloudSync = {
   schedulePushAll(books) {
     if (!currentUser) return;
-    setStatusUI('Menyimpan...', 'Mengunggah perubahan ke cloud...');
+    setStatusUI('Sync...', 'Mengunggah perubahan ke cloud...');
     clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
       try {
@@ -150,9 +147,9 @@ window.CloudSync = {
           await pushBukuKeCloud(b);
         }
         const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-        setStatusUI('Cloud Aktif', `Tersinkron (${jam})`);
+        setStatusUI('Cloud', `Tersinkron (${jam})`);
       } catch {
-        setStatusUI('Cloud (Offline)', 'Menunggu koneksi internet...');
+        setStatusUI('Offline', 'Menunggu koneksi internet...');
       }
     }, 2000);
   },
