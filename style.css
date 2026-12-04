@@ -13,6 +13,9 @@
   --danger-dark: #991b1b;
   --danger-dark-hover: #b91c1c;
   --radius: 10px;
+  --topbar-h: 57px;
+  --tabs-h: 41px;
+  --ws-sticky-top: 98px;
 }
 
 * {
@@ -37,7 +40,7 @@ body {
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 40;
+  z-index: 45;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -71,6 +74,29 @@ body {
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--text-main);
+}
+
+/* Tombol Unduh APK di Pojok Kanan Atas Web */
+.btn-download-apk {
+  position: absolute;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background-color: rgba(22, 163, 74, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.btn-download-apk:hover {
+  background-color: rgba(22, 163, 74, 0.28);
+  border-color: #4ade80;
 }
 
 .topbar-kiri {
@@ -226,6 +252,7 @@ button:disabled {
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 /* ================= GRID BUKU MAKSIMAL 3 KOLOM ================= */
@@ -459,8 +486,11 @@ button:disabled {
   color: #f87171;
 }
 
-/* ================= 5 TABS WORKSPACE ================= */
+/* ================= 5 TABS WORKSPACE & STICKY HEADER ================= */
 .workspace-tabs {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 44;
   display: flex;
   overflow-x: auto;
   background-color: var(--bg-surface);
@@ -495,23 +525,40 @@ button:disabled {
   border-bottom-color: var(--primary);
 }
 
+.tab-sticky-header {
+  position: sticky;
+  top: var(--ws-sticky-top);
+  z-index: 35;
+  background-color: var(--bg-main);
+  padding-top: 10px;
+  padding-bottom: 10px;
+  margin-top: -10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(46, 46, 54, 0.75);
+}
+
 .section-header-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+}
+
+.section-header-row.compact-header {
+  align-items: center;
+  margin-bottom: 8px;
 }
 
 .section-header-row h3 {
-  font-size: 1rem;
+  font-size: 0.96rem;
   font-weight: 700;
 }
 
 .section-subdesc {
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   color: var(--text-muted);
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 /* ================= FORMS, TOKOH & ISTILAH ================= */
@@ -526,8 +573,8 @@ textarea {
   color: var(--text-main);
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 9px 12px;
-  font-size: 0.88rem;
+  padding: 8px 11px;
+  font-size: 0.86rem;
   font-family: inherit;
 }
 
@@ -542,8 +589,11 @@ textarea:focus {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius);
-  padding: 12px;
-  margin-bottom: 14px;
+  padding: 10px;
+}
+
+.tokoh-form-card.compact-card {
+  margin-bottom: 0;
 }
 
 .tokoh-input-row {
@@ -556,34 +606,27 @@ textarea:focus {
 }
 
 .tokoh-color-picker-area {
-  margin-top: 10px;
-}
-
-.color-label {
-  display: block;
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  margin-bottom: 6px;
+  margin-top: 8px;
 }
 
 .color-controls {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .swatch-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .swatch-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 21px;
+  height: 21px;
+  border-radius: 5px;
   border: 2px solid transparent;
 }
 
@@ -600,15 +643,15 @@ textarea:focus {
 .custom-color-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 0.76rem;
+  gap: 5px;
+  font-size: 0.74rem;
   color: var(--text-muted);
   cursor: pointer;
 }
 
 .custom-color-wrap input[type="color"] {
-  width: 28px;
-  height: 26px;
+  width: 26px;
+  height: 24px;
   border: none;
   background: transparent;
   cursor: pointer;
@@ -718,7 +761,7 @@ textarea:focus {
 .istilah-input-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 8px;
+  gap: 6px;
 }
 
 @media (min-width: 640px) {
@@ -754,23 +797,22 @@ textarea:focus {
   color: var(--text-muted);
 }
 
-/* ================= TAB 3: CATATAN ALUR (NESTED BULLET EDITOR) ================= */
+/* ================= TAB 3: CATATAN ALUR (TEKS BIASA & NESTED LIST) ================= */
 .alur-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px;
+  gap: 5px;
+  padding: 7px 8px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
-  border-bottom: none;
-  border-radius: var(--radius) var(--radius) 0 0;
+  border-radius: var(--radius);
 }
 
 .alur-editor-box {
-  min-height: 300px;
+  min-height: 320px;
   background-color: var(--bg-input);
   border: 1px solid var(--border-color);
-  border-radius: 0 0 var(--radius) var(--radius);
+  border-radius: var(--radius);
   padding: 14px 16px;
   font-size: 0.92rem;
   line-height: 1.65;
@@ -782,6 +824,10 @@ textarea:focus {
   content: attr(data-placeholder);
   color: #6b7280;
   pointer-events: none;
+}
+
+.alur-editor-box p {
+  margin: 4px 0;
 }
 
 .alur-editor-box ul,
@@ -844,29 +890,41 @@ textarea:focus {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .bab-editor-header-left,
 .bab-editor-header-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .editor-bab-title {
   font-weight: 700;
-  font-size: 0.96rem;
+  font-size: 0.92rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+}
+
+@media (min-width: 520px) {
+  .editor-bab-title {
+    max-width: 280px;
+  }
 }
 
 .progress-pill {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   color: var(--text-muted);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
-  padding: 5px 10px;
+  padding: 4px 9px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .progress-pill.tercapai {
@@ -878,29 +936,28 @@ textarea:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius);
-  padding: 8px;
-  margin-bottom: 8px;
+  padding: 6px 8px;
 }
 
 .mode-switch-pills {
   display: inline-flex;
   background-color: var(--bg-input);
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 7px;
   padding: 2px;
 }
 
 .mode-pill {
   background: transparent;
   color: var(--text-muted);
-  padding: 6px 11px;
-  font-size: 0.78rem;
-  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 0.75rem;
+  border-radius: 5px;
 }
 
 .mode-pill.active {
@@ -910,20 +967,20 @@ textarea:focus {
 
 .editor-format-tools {
   display: flex;
-  gap: 6px;
+  gap: 5px;
 }
 
 .btn-tool-format {
   background-color: var(--bg-elevated);
   color: var(--text-main);
   border: 1px solid var(--border-color);
-  padding: 6px 10px;
-  font-size: 0.78rem;
+  padding: 5px 9px;
+  font-size: 0.75rem;
   border-radius: 6px;
 }
 
 .editor-hint-strip {
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   color: var(--text-muted);
   margin-bottom: 10px;
 }
@@ -931,7 +988,7 @@ textarea:focus {
 .outline-add-bar {
   display: flex;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-top: 8px;
 }
 
 .outline-add-bar button {
@@ -1149,7 +1206,7 @@ textarea:focus {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 
 .preview-header-left,
@@ -1162,8 +1219,8 @@ textarea:focus {
 
 .select-compact {
   width: auto;
-  max-width: 190px;
-  padding: 6px 10px;
+  max-width: 170px;
+  padding: 6px 9px;
   font-size: 0.78rem;
 }
 
@@ -1173,9 +1230,8 @@ textarea:focus {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: var(--text-muted);
-  margin-bottom: 10px;
 }
 
 .manuscript-paper {

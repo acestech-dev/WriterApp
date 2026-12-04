@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-512.png">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 
@@ -20,9 +20,14 @@
   <section id="view-rak">
     <header class="topbar topbar-centered">
       <div class="brand-center-wrap">
-        <img src="icon-192.png" alt="Logo WriterApp" class="brand-logo" onerror="this.style.display='none'">
+        <img src="icon-192.png" alt="Logo WriterApp" class="brand-logo">
         <span class="brand">WRITERAPP</span>
       </div>
+
+      <!-- Tombol Unduh APK (Otomatis tampil hanya di versi Web & terhubung ke GitHub Releases) -->
+      <a id="btn-download-apk" class="btn-download-apk hidden" href="#" target="_blank" rel="noopener" title="Unduh aplikasi Android (.apk)">
+        &#8681; Unduh APK
+      </a>
     </header>
 
     <main class="container">
@@ -36,7 +41,7 @@
           <button type="button" id="btn-export-json" class="btn-secondary btn-compact" title="Export Backup (.json)">Export</button>
           <button type="button" id="btn-import-json" class="btn-secondary btn-compact" title="Import Backup (.json)">Import</button>
           <button type="button" id="btn-akun-sync" class="btn-primary btn-compact" title="Sinkronisasi Cloud">Login</button>
-          <input type="file" id="input-import-json" accept=".json,application/json" class="hidden">
+          <input type="file" id="input-import-json" accept=".json,application/json" class="hidden" aria-label="Pilih file backup JSON">
         </div>
       </div>
 
@@ -61,7 +66,7 @@
 
   <!-- ================= VIEW 2: WORKSPACE BUKU (5 TAB) ================= -->
   <section id="view-workspace" class="hidden">
-    <header class="topbar workspace-topbar">
+    <header class="topbar workspace-topbar" id="workspace-topbar">
       <div class="topbar-kiri">
         <button type="button" id="btn-kembali-rak" class="btn-ghost" title="Kembali ke Rak Buku">&larr; Rak</button>
         <div class="workspace-title-group">
@@ -80,8 +85,8 @@
       </div>
     </header>
 
-    <!-- Bilah 5 Tab Utama -->
-    <nav class="workspace-tabs" role="tablist">
+    <!-- Bilah 5 Tab Utama (Sticky di bawah topbar) -->
+    <nav class="workspace-tabs" id="workspace-tabs" role="tablist">
       <button type="button" class="ws-tab active" data-tab="tokoh">Tokoh &amp; Alias</button>
       <button type="button" class="ws-tab" data-tab="istilah">Daftar Istilah</button>
       <button type="button" class="ws-tab" data-tab="alur">Catatan Alur</button>
@@ -94,77 +99,83 @@
 
       <!-- TAB 1: TOKOH & ALIAS -->
       <div id="tab-panel-tokoh" class="ws-panel">
-        <div class="section-header-row">
-          <h3>Daftar Tokoh &amp; Alias</h3>
-          <span id="jumlah-tokoh" class="badge-count">0 Tokoh</span>
-        </div>
-
-        <form id="form-tambah-tokoh" class="tokoh-form-card">
-          <div class="tokoh-input-row">
-            <input type="text" id="input-nama-tokoh" placeholder="Masukkan nama tokoh utama..." autocomplete="off" required>
-            <button type="submit" class="btn-primary">+ Tokoh</button>
+        <div class="tab-sticky-header">
+          <div class="section-header-row compact-header">
+            <h3>Daftar Tokoh &amp; Alias</h3>
+            <span id="jumlah-tokoh" class="badge-count">0 Tokoh</span>
           </div>
 
-          <div class="tokoh-color-picker-area">
-            <span class="color-label">Pilih Warna Unik (Tanpa Hitam/Putih):</span>
-            <div class="color-controls">
-              <div id="palet-warna-tokoh" class="swatch-grid"></div>
-              <label class="custom-color-wrap" title="Pilih warna bebas">
-                <input type="color" id="input-warna-tokoh-custom" value="#ef4444">
-                <span>Bebas</span>
-              </label>
+          <form id="form-tambah-tokoh" class="tokoh-form-card compact-card">
+            <div class="tokoh-input-row">
+              <input type="text" id="input-nama-tokoh" aria-label="Nama tokoh utama" placeholder="Masukkan nama tokoh utama..." autocomplete="off" required>
+              <button type="submit" class="btn-primary btn-compact">+ Tokoh</button>
             </div>
-          </div>
 
-          <p id="error-tokoh" class="inline-error hidden"></p>
-        </form>
+            <div class="tokoh-color-picker-area">
+              <div class="color-controls">
+                <div id="palet-warna-tokoh" class="swatch-grid"></div>
+                <label class="custom-color-wrap" title="Pilih warna bebas">
+                  <input type="color" id="input-warna-tokoh-custom" value="#ef4444">
+                  <span>Bebas</span>
+                </label>
+              </div>
+            </div>
+
+            <p id="error-tokoh" class="inline-error hidden"></p>
+          </form>
+        </div>
 
         <div id="daftar-tokoh" class="tokoh-accordion-list"></div>
       </div>
 
       <!-- TAB 2: DAFTAR ISTILAH -->
       <div id="tab-panel-istilah" class="ws-panel hidden">
-        <div class="section-header-row">
-          <h3>Daftar Istilah &amp; Efek Bunyi <span class="hint-trigger">(Ketik <code>/</code> di editor)</span></h3>
-          <span id="jumlah-istilah" class="badge-count">0 Istilah</span>
-        </div>
-
-        <form id="form-tambah-istilah" class="tokoh-form-card">
-          <div class="istilah-input-grid">
-            <input type="text" id="input-kata-istilah" placeholder="Masukkan istilah atau efek bunyi..." autocomplete="off" required>
-            <input type="text" id="input-ket-istilah" placeholder="Masukkan keterangan (opsional)..." autocomplete="off">
-            <button type="submit" class="btn-primary">+ Istilah</button>
+        <div class="tab-sticky-header">
+          <div class="section-header-row compact-header">
+            <h3>Daftar Istilah <span class="hint-trigger">(Ketik <code>/</code> di editor)</span></h3>
+            <span id="jumlah-istilah" class="badge-count">0 Istilah</span>
           </div>
-          <p id="error-istilah" class="inline-error hidden"></p>
-        </form>
+
+          <form id="form-tambah-istilah" class="tokoh-form-card compact-card">
+            <div class="istilah-input-grid">
+              <input type="text" id="input-kata-istilah" aria-label="Istilah atau efek bunyi" placeholder="Masukkan istilah atau efek bunyi..." autocomplete="off" required>
+              <input type="text" id="input-ket-istilah" aria-label="Keterangan istilah" placeholder="Keterangan (opsional)..." autocomplete="off">
+              <button type="submit" class="btn-primary btn-compact">+ Istilah</button>
+            </div>
+            <p id="error-istilah" class="inline-error hidden"></p>
+          </form>
+        </div>
 
         <div id="daftar-istilah" class="istilah-chip-grid"></div>
       </div>
 
       <!-- TAB 3: CATATAN ALUR (PROGRES & PENGINGAT FLASHBACK) -->
       <div id="tab-panel-alur" class="ws-panel hidden">
-        <div class="section-header-row">
-          <div>
-            <h3>Catatan Alur &amp; Progres Cerita</h3>
-            <p class="section-subdesc">Catatan khusus plot, pengingat titik akhir sebelum <em>flashback</em>, dan detail penting. Tidak ikut tampil di Pratinjau Bab.</p>
+        <div class="tab-sticky-header">
+          <div class="section-header-row compact-header">
+            <div>
+              <h3>Catatan Alur &amp; Progres</h3>
+              <p class="section-subdesc">Pengingat alur &amp; titik <em>flashback</em> (tidak tampil di Pratinjau Bab).</p>
+            </div>
+            <span id="status-simpan-alur" class="badge-count">Tersimpan</span>
           </div>
-          <span id="status-simpan-alur" class="badge-count">Tersimpan</span>
-        </div>
 
-        <div class="alur-toolbar">
-          <button type="button" class="btn-tool-format" data-alur-cmd="insertUnorderedList" title="Daftar Bullet">&bull; Bullet</button>
-          <button type="button" class="btn-tool-format" data-alur-cmd="insertOrderedList" title="Daftar Bernomor">1. Nomor</button>
-          <button type="button" class="btn-tool-format" data-alur-cmd="indent" title="Geser ke Dalam / Sub-poin (Tab)">&rarr; Sub-poin</button>
-          <button type="button" class="btn-tool-format" data-alur-cmd="outdent" title="Geser ke Luar (Shift+Tab)">&larr; Naik Level</button>
-          <button type="button" class="btn-tool-format" data-alur-cmd="bold" title="Tebal"><strong>B</strong></button>
-          <button type="button" class="btn-tool-format" data-alur-cmd="italic" title="Miring"><em>I</em></button>
+          <div class="alur-toolbar">
+            <button type="button" class="btn-tool-format" data-alur-action="normal" title="Kalimat / Paragraf Biasa">Teks Biasa</button>
+            <button type="button" class="btn-tool-format" data-alur-action="ul" title="Daftar Bullet">&bull; Bullet</button>
+            <button type="button" class="btn-tool-format" data-alur-action="ol" title="Daftar Bernomor (Otomatis Lanjut)">1. Nomor</button>
+            <button type="button" class="btn-tool-format" data-alur-action="indent" title="Jadikan Sub-poin (Tab)">&rarr; Sub-poin</button>
+            <button type="button" class="btn-tool-format" data-alur-action="outdent" title="Kembalikan Level (Shift+Tab)">&larr; Naik Level</button>
+            <button type="button" class="btn-tool-format" data-alur-cmd="bold" title="Tebal"><strong>B</strong></button>
+            <button type="button" class="btn-tool-format" data-alur-cmd="italic" title="Miring"><em>I</em></button>
+          </div>
         </div>
 
         <div
           id="catatan-alur-editor"
           class="alur-editor-box"
           contenteditable="true"
-          data-placeholder="Catat progres alur cerita, kondisi terakhir tokoh, atau pengingat sebelum masuk adegan flashback... (Gunakan tombol Bullet atau tekan Tab untuk membuat sub-poin)"
+          data-placeholder="Tulis kalimat biasa atau daftar poin alur cerita di sini... (Gunakan Teks Biasa, Bullet, Nomor, atau Tab untuk Sub-poin)"
         ></div>
       </div>
 
@@ -172,12 +183,14 @@
       <div id="tab-panel-bab" class="ws-panel hidden">
         <!-- Sub-view 4A: Daftar Bab -->
         <div id="bab-list-subview">
-          <div class="section-header-row">
-            <div>
-              <h3>Daftar Bab</h3>
-              <span id="bab-total-info" class="section-subdesc">0 Bab Tersimpan</span>
+          <div class="tab-sticky-header">
+            <div class="section-header-row compact-header">
+              <div>
+                <h3>Daftar Bab</h3>
+                <span id="bab-total-info" class="section-subdesc">0 Bab Tersimpan</span>
+              </div>
+              <button type="button" id="btn-tambah-bab" class="btn-primary btn-compact">+ Bab Baru</button>
             </div>
-            <button type="button" id="btn-tambah-bab" class="btn-primary">+ Bab Baru</button>
           </div>
 
           <div id="bab-empty-state" class="empty-state">
@@ -191,30 +204,38 @@
 
         <!-- Sub-view 4B: Editor Bab Aktif -->
         <div id="bab-editor-subview" class="hidden">
-          <div class="bab-editor-header">
-            <div class="bab-editor-header-left">
-              <button type="button" id="btn-kembali-daftar-bab" class="btn-ghost btn-compact">&larr; Semua Bab</button>
-              <span id="editor-judul-bab" class="editor-bab-title">Judul Bab</span>
-              <button type="button" id="btn-edit-meta-bab" class="btn-icon-tiny" title="Ubah judul atau target kata bab">&#9998;</button>
+          <div class="tab-sticky-header">
+            <div class="bab-editor-header">
+              <div class="bab-editor-header-left">
+                <button type="button" id="btn-kembali-daftar-bab" class="btn-ghost btn-compact">&larr; Bab</button>
+                <span id="editor-judul-bab" class="editor-bab-title">Judul Bab</span>
+                <button type="button" id="btn-edit-meta-bab" class="btn-icon-tiny" title="Ubah judul atau target kata bab">&#9998;</button>
+              </div>
+
+              <div class="bab-editor-header-right">
+                <div id="editor-progress-pill" class="progress-pill">0 / 1.000 Kata</div>
+                <button type="button" id="btn-terapkan-bab" class="btn-success btn-compact" disabled title="Capai target kata untuk mengaktifkan">Terapkan</button>
+              </div>
             </div>
 
-            <div class="bab-editor-header-right">
-              <div id="editor-progress-pill" class="progress-pill">0 / 1.000 Kata</div>
-              <button type="button" id="btn-terapkan-bab" class="btn-success btn-compact" disabled title="Capai target kata untuk mengaktifkan">Terapkan</button>
-            </div>
-          </div>
+            <!-- Sakelar Cepat Mode Normal vs Mode Advance -->
+            <div class="mode-switch-bar">
+              <div class="mode-switch-pills" role="group" aria-label="Mode Penulisan Bab">
+                <button type="button" id="btn-mode-normal" class="mode-pill">Mode Normal</button>
+                <button type="button" id="btn-mode-advance" class="mode-pill active">Mode Advance</button>
+              </div>
 
-          <!-- Sakelar Cepat Mode Normal vs Mode Advance -->
-          <div class="mode-switch-bar">
-            <div class="mode-switch-pills" role="group" aria-label="Mode Penulisan Bab">
-              <button type="button" id="btn-mode-normal" class="mode-pill">Mode Normal</button>
-              <button type="button" id="btn-mode-advance" class="mode-pill active">Mode Advance (Outline)</button>
+              <div class="editor-format-tools">
+                <button type="button" id="btn-format-italic" class="btn-tool-format" title="Tulisan Miring / Dialog Dalam Hati (Ctrl+I)"><em>I</em> Italic</button>
+                <button type="button" id="btn-sisip-istilah" class="btn-tool-format" title="Sisipkan Istilah / Efek Bunyi">/ Istilah</button>
+              </div>
             </div>
 
-            <div class="editor-format-tools">
-              <button type="button" id="btn-format-italic" class="btn-tool-format" title="Tulisan Miring / Dialog Dalam Hati (Ctrl+I)"><em>I</em> Italic</button>
-              <button type="button" id="btn-sisip-istilah" class="btn-tool-format" title="Sisipkan Istilah / Efek Bunyi">/ Istilah</button>
-            </div>
+            <!-- Form Tambah Outline (Sticky saat Mode Advance aktif) -->
+            <form id="form-tambah-outline" class="outline-add-bar sticky-outline-form">
+              <input type="text" id="input-judul-outline" aria-label="Judul poin outline baru" placeholder="Masukkan judul poin outline baru..." autocomplete="off" required>
+              <button type="submit" class="btn-primary btn-compact">+ Outline</button>
+            </form>
           </div>
 
           <div class="editor-hint-strip">
@@ -223,11 +244,6 @@
 
           <!-- Area Mode Advance (Dengan Outline) -->
           <div id="area-mode-advance">
-            <form id="form-tambah-outline" class="outline-add-bar">
-              <input type="text" id="input-judul-outline" placeholder="Masukkan judul poin outline baru..." autocomplete="off" required>
-              <button type="submit" class="btn-primary">+ Outline</button>
-            </form>
-
             <div id="outline-empty-state" class="tokoh-empty-msg">
               Belum ada outline pada bab ini. Tambahkan poin outline di atas untuk mulai menyusun alur cerita.
             </div>
@@ -244,24 +260,26 @@
 
       <!-- TAB 5: PRATINJAU BAB -->
       <div id="tab-panel-pratinjau" class="ws-panel hidden">
-        <div class="preview-header-bar">
-          <div class="preview-header-left">
-            <select id="select-bab-pratinjau" class="select-compact" title="Pilih Bab"></select>
-            <select id="select-filter-preview" class="select-compact" title="Filter Outline">
-              <option value="ALL">Semua Outline</option>
-            </select>
+        <div class="tab-sticky-header">
+          <div class="preview-header-bar">
+            <div class="preview-header-left">
+              <select id="select-bab-pratinjau" class="select-compact" aria-label="Pilih Bab Pratinjau" title="Pilih Bab"></select>
+              <select id="select-filter-preview" class="select-compact" aria-label="Filter Outline Pratinjau" title="Filter Outline">
+                <option value="ALL">Semua Outline</option>
+              </select>
+            </div>
+            <div class="preview-header-right">
+              <button type="button" id="btn-salin-novel" class="btn-primary btn-compact">Salin Naskah</button>
+              <button type="button" id="btn-unduh-word" class="btn-secondary btn-compact">Word (.doc)</button>
+              <button type="button" id="btn-unduh-txt" class="btn-secondary btn-compact">.TXT</button>
+              <button type="button" id="btn-toggle-kertas" class="btn-ghost-border btn-compact">Kertas Putih</button>
+            </div>
           </div>
-          <div class="preview-header-right">
-            <button type="button" id="btn-salin-novel" class="btn-primary btn-compact">Salin Naskah</button>
-            <button type="button" id="btn-unduh-word" class="btn-secondary btn-compact">Word (.doc)</button>
-            <button type="button" id="btn-unduh-txt" class="btn-secondary btn-compact">.TXT</button>
-            <button type="button" id="btn-toggle-kertas" class="btn-ghost-border btn-compact">Kertas Putih</button>
-          </div>
-        </div>
 
-        <div class="preview-info-bar">
-          <span id="preview-word-summary">Total: 0 Kata</span>
-          <span>Klik <strong>2x</strong> pada paragraf untuk langsung mengedit bagian yang salah</span>
+          <div class="preview-info-bar compact-info-bar">
+            <span id="preview-word-summary">Total: 0 Kata</span>
+            <span>Klik <strong>2x</strong> paragraf untuk langsung mengedit</span>
+          </div>
         </div>
 
         <div id="notifikasi-salin" class="copy-toast hidden">Naskah bersih berhasil disalin! Siap ditempel ke platform novel.</div>
@@ -458,7 +476,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
   <script type="module" src="firebase-sync.js?v=2"></script>
   <script>
     if ('serviceWorker' in navigator) {

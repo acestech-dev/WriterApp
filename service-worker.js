@@ -1,17 +1,16 @@
-const CACHE_NAME = 'writerapp-cache-v9';
+const CACHE_NAME = 'writerapp-cache-v10';
 
 const PRECACHE_ASSETS = [
   './',
   './index.html',
-  './style.css?v=9',
-  './app.js?v=9',
+  './style.css?v=10',
+  './app.js?v=10',
   './firebase-sync.js?v=2',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'
 ];
 
-// Pasang cache versi terbaru dan langsung aktifkan tanpa menunggu tab ditutup
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
@@ -19,7 +18,6 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// Hapus semua cache versi lama (v7 dan sebelumnya)
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
@@ -32,11 +30,9 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Layani file lokal dari cache; biarkan koneksi ke server Firebase lewat langsung
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  // Lewati permintaan eksternal (Firebase Auth, Firestore, & SDK gstatic)
   if (!event.request.url.startsWith(self.location.origin)) {
     return;
   }
