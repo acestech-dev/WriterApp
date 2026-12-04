@@ -64,7 +64,6 @@ async function inisialisasiTombolDownloadAPK() {
   const btn = $('btn-download-apk');
   if (!btn) return;
 
-  // Sembunyikan jika dibuka di dalam aplikasi Android WebView
   const isAndroidAPK =
     (window.AndroidNative && typeof window.AndroidNative.saveTextFile === 'function') ||
     window.location.hostname === 'appassets.androidplatform.net';
@@ -707,7 +706,6 @@ function bukaWorkspaceBuku(id, tabAwal = 'tokoh') {
   warnaTokoh = warnaTersedia(buku.tokoh);
   $('input-warna-tokoh-custom').value = warnaTokoh;
 
-  // Muat Catatan Alur & rapikan penomorannya
   $('catatan-alur-editor').innerHTML = buku.catatanAlur || '';
   rapikanPenomoranAlur();
 
@@ -887,7 +885,7 @@ function renderDaftarIstilah(buku) {
   });
 }
 
-// ================= TAB 3: CATATAN ALUR (TEKS BIASA & PENOMORAN BERLANJUT) =================
+// ================= TAB 3: CATATAN ALUR (TEKS BIASA RATA KIRI & PENOMORAN BERLANJUT) =================
 const alurEditor = $('catatan-alur-editor');
 
 function simpanCatatanAlurLangsung() {
@@ -918,7 +916,6 @@ function rapikanPenomoranAlur() {
     } else if (child.tagName === 'UL') {
       // Tetap pertahankan penghitung nomor jika di tengahnya hanya ada bullet
     } else {
-      // Paragraf teks biasa (<p> / <div>) memisahkan bagian sehingga nomor berikutnya mulai dari 1
       if (child.textContent.trim().length > 0) {
         nomorLanjut = 1;
         adaOlSebelumnya = false;
@@ -943,7 +940,22 @@ function dapatkanBlokAktifAlur() {
   if (!sel || sel.rangeCount === 0) return null;
   let node = sel.anchorNode;
   if (!node || !alurEditor.contains(node)) return null;
-  if (node.nodeType === Node.TEXT_NODE) node = node.parentNode;
+
+  if (node === alurEditor) {
+    const child = alurEditor.childNodes[sel.anchorOffset] || alurEditor.lastChild;
+    if (!child) return null;
+    node = child;
+  }
+
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (node.parentNode === alurEditor) {
+      const p = document.createElement('p');
+      node.replaceWith(p);
+      p.appendChild(node);
+      return p;
+    }
+    node = node.parentNode;
+  }
 
   while (node && node !== alurEditor) {
     if (node.tagName === 'LI' || node.tagName === 'P' || node.tagName === 'DIV') {
@@ -954,61 +966,72 @@ function dapatkanBlokAktifAlur() {
   return null;
 }
 
-// Mengubah item daftar (<li>) menjadi paragraf kalimat biasa (<p>) tanpa merusak item lain
-function ubahLiKeParagrafBiasa(li) {
-  const listParent = li.parentElement; // UL atau OL
-  const p = document.createElement('p');
+// Mengangkat blok (LI, P, atau DIV) keluar melewati seluruh level UL/OL/LI
+// sehingga selalu menjadi <p> langsung di bawah alurEditor (rata kiri penuh).
+function liftToRootParagraph(blok) {
+  if (!blok || !alurEditor || !alurEditor.contains(blok)) return null;
 
-  // Pindahkan isi teks/inline milik li (kecuali sub-list UL/OL di dalamnya)
-  const subLists = [];
-  Array.from(li.childNodes).forEach((child) => {
-    if (child.nodeType === Node.ELEMENT_NODE && (child.tagName === 'UL' || child.tagName === 'OL')) {
-      subLists.push(child);
-    } else {
-      p.appendChild(child);
+  let current = blok;
+
+  if (current.tagName === 'LI') {
+    const p = document.createElement('p');
+    const subLists = [];
+    Array.from(current.childNodes).forEach((child) => {
+      if (child.nodeType === Node.ELEMENT_NODE && (child.tagName === 'UL' || child.tagName === 'OL')) {
+        subLists.push(child);
+      } else {
+        p.appendChild(child);
+      }
+    });
+    if (!p.innerHTML.trim()) p.innerHTML = '<br>';
+
+    const parent = current.parentElement;
+    parent.insertBefore(p, current);
+    let titikSisip = p;
+    subLists.forEach((sl) => {
+      parent.insertBefore(sl, titikSisip.nextSibling);
+      titikSisip = sl;
+    });
+    current.remove();
+    current = p;
+  } else if (current.tagName === 'DIV') {
+    const p = document.createElement('p');
+    p.innerHTML = current.innerHTML.trim() ? current.innerHTML : '<br>';
+    current.replaceWith(p);
+    current = p;
+  }
+
+  while (current.parentElement && current.parentElement !== alurEditor) {
+    const parent = current.parentElement;
+    const grandParent = parent.parentElement;
+    if (!grandParent) break;
+
+    const siblings = Array.from(parent.children);
+    const idx = siblings.indexOf(current);
+    const afterNodes = siblings.slice(idx + 1);
+
+    if (afterNodes.length > 0) {
+      const rightClone = parent.cloneNode(false);
+      rightClone.removeAttribute('id');
+      if (parent.tagName === 'LI') {
+        rightClone.style.listStyle = 'none';
+      }
+      afterNodes.forEach((node) => rightClone.appendChild(node));
+      grandParent.insertBefore(rightClone, parent.nextSibling);
     }
-  });
-  if (!p.innerHTML.trim()) p.innerHTML = '<br>';
 
-  // Jika li berada di dalam sub-list bersarang, naikkan dulu ke level atas
-  const grandParentLi = listParent.parentElement?.tagName === 'LI' ? listParent.parentElement : null;
-  if (grandParentLi) {
-    const outerList = grandParentLi.parentElement;
-    outerList.insertBefore(li, grandParentLi.nextSibling);
-    if (listParent.children.length === 0) listParent.remove();
-    ubahLiKeParagrafBiasa(li);
-    return;
+    grandParent.insertBefore(current, parent.nextSibling);
+
+    if (parent.children.length === 0 && !parent.textContent.trim()) {
+      parent.remove();
+    }
   }
 
-  const semuaLi = Array.from(listParent.children);
-  const idx = semuaLi.indexOf(li);
-  const setelahLi = semuaLi.slice(idx + 1);
-
-  li.remove();
-  listParent.parentElement.insertBefore(p, listParent.nextSibling);
-
-  // Sisipkan kembali sub-list jika ada setelah <p>
-  let titikSisip = p;
-  subLists.forEach((sl) => {
-    titikSisip.parentElement.insertBefore(sl, titikSisip.nextSibling);
-    titikSisip = sl;
-  });
-
-  // Jika masih ada item setelahnya, pisahkan menjadi daftar baru di bawah <p>
-  if (setelahLi.length > 0) {
-    const listBaru = document.createElement(listParent.tagName);
-    setelahLi.forEach((item) => listBaru.appendChild(item));
-    titikSisip.parentElement.insertBefore(listBaru, titikSisip.nextSibling);
-  }
-
-  if (listParent.children.length === 0) {
-    listParent.remove();
-  }
-
-  fokusKeElemenAlur(p);
+  current.style.marginLeft = '0px';
+  current.style.paddingLeft = '0px';
+  return current;
 }
 
-// Menggabungkan dua <ol> atau <ul> yang bersebelahan dengan tipe sama
 function gabungListBersebelahan(listEl) {
   if (!listEl || !listEl.parentElement) return listEl;
   const tag = listEl.tagName;
@@ -1042,13 +1065,13 @@ function jalankanAksiAlur(aksi) {
     if (!blok) {
       const p = document.createElement('p');
       p.innerHTML = '<br>';
+      p.style.marginLeft = '0px';
+      p.style.paddingLeft = '0px';
       alurEditor.appendChild(p);
       fokusKeElemenAlur(p);
-    } else if (blok.tagName === 'LI') {
-      ubahLiKeParagrafBiasa(blok);
     } else {
-      blok.style.marginLeft = '0px';
-      fokusKeElemenAlur(blok);
+      const rootP = liftToRootParagraph(blok);
+      fokusKeElemenAlur(rootP);
     }
   } else if (aksi === 'ol' || aksi === 'ul') {
     const targetTag = aksi.toUpperCase();
@@ -1062,20 +1085,20 @@ function jalankanAksiAlur(aksi) {
       gabungListBersebelahan(list);
       fokusKeElemenAlur(li);
     } else if (blok.tagName === 'P' || blok.tagName === 'DIV') {
+      const rootP = liftToRootParagraph(blok);
       const list = document.createElement(targetTag);
       const li = document.createElement('li');
-      li.innerHTML = blok.innerHTML.trim() ? blok.innerHTML : '<br>';
+      li.innerHTML = rootP.innerHTML.trim() ? rootP.innerHTML : '<br>';
       list.appendChild(li);
-      blok.replaceWith(list);
+      rootP.replaceWith(list);
       gabungListBersebelahan(list);
       fokusKeElemenAlur(li);
     } else if (blok.tagName === 'LI') {
       const parentList = blok.parentElement;
       if (parentList.tagName === targetTag) {
-        // Jika sudah aktif, matikan kembali menjadi kalimat biasa
-        ubahLiKeParagrafBiasa(blok);
+        const rootP = liftToRootParagraph(blok);
+        fokusKeElemenAlur(rootP);
       } else {
-        // Ubah tipe hanya untuk baris ini (agar item nomor sebelumnya tidak ikut berubah)
         const semuaLi = Array.from(parentList.children);
         const idx = semuaLi.indexOf(blok);
         const setelah = semuaLi.slice(idx + 1);
@@ -1124,12 +1147,18 @@ function jalankanAksiAlur(aksi) {
         if (parentList.children.length === 0) parentList.remove();
         fokusKeElemenAlur(blok);
       } else {
-        ubahLiKeParagrafBiasa(blok);
+        const rootP = liftToRootParagraph(blok);
+        fokusKeElemenAlur(rootP);
       }
     } else if (blok.tagName === 'P' || blok.tagName === 'DIV') {
       const saatIni = parseInt(blok.style.marginLeft || '0', 10);
-      blok.style.marginLeft = `${Math.max(0, saatIni - 24)}px`;
-      fokusKeElemenAlur(blok);
+      if (saatIni > 0) {
+        blok.style.marginLeft = `${Math.max(0, saatIni - 24)}px`;
+        fokusKeElemenAlur(blok);
+      } else {
+        const rootP = liftToRootParagraph(blok);
+        fokusKeElemenAlur(rootP);
+      }
     }
   }
 
@@ -1309,7 +1338,6 @@ function ubahModeBab(modeBaru) {
   terapkanTampilanModeBab();
 }
 
-// Drag-and-Drop Pointer Helper (Mouse PC & Layar Sentuh Android)
 function pasangDragHandle(handleEl, itemEl, containerEl, onReorder) {
   handleEl.addEventListener('pointerdown', (e) => {
     e.preventDefault();

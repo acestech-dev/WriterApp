@@ -1,10 +1,10 @@
-const CACHE_NAME = 'writerapp-cache-v10';
+const CACHE_NAME = 'writerapp-cache-v11';
 
 const PRECACHE_ASSETS = [
   './',
   './index.html',
   './style.css?v=10',
-  './app.js?v=10',
+  './app.js?v=11',
   './firebase-sync.js?v=2',
   './manifest.json',
   './icon-192.png',
